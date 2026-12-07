@@ -11,12 +11,20 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
 
 	"github.com/RuiCat/Neko/runtime/cli"
+	"github.com/RuiCat/Neko/runtime/cli/chat"
+	"github.com/RuiCat/Neko/runtime/cli/context"
 	"github.com/RuiCat/Neko/runtime/cli/data"
+	"github.com/RuiCat/Neko/runtime/cli/emote"
+	"github.com/RuiCat/Neko/runtime/cli/metrics"
+	"github.com/RuiCat/Neko/runtime/cli/nightly"
+	"github.com/RuiCat/Neko/runtime/cli/replay"
+	"github.com/RuiCat/Neko/runtime/cli/train"
 )
 
 // subcommand 是一个子命令。
@@ -31,21 +39,32 @@ type subcommand struct {
 
 // commands 注册全部子命令。新增入口只需往这里加一项。
 var commands = []subcommand{
-	{Name: "serve", Summary: "MCP 服务（stdio / http）", Run: cli.RunServe},
+	{Name: "serve", Summary: "MCP 服务（stdio / http），可选 WS 推送", Run: cli.RunServe},
 	{Name: "data", Summary: "内容层：apply / audit / validate / create / delete", Run: data.Run},
+	{Name: "chat", Summary: "本地对话循环（stdin 一行一轮）", Run: exitCode(chat.Run)},
+	{Name: "context", Summary: "多角色上下文之间投递事件", Run: exitCode(context.Run)},
+	{Name: "emote", Summary: "表情库构建与检索", Run: exitCode(emote.Run)},
+	{Name: "metrics", Summary: "从交互日志算离线指标报告", Run: exitCode(metrics.Run)},
+	{Name: "nightly", Summary: "离线流水线：夜间衰减 + 分类 + 修复", Run: exitCode(nightly.Run)},
+	{Name: "replay", Summary: "审计交互日志里的补偿包", Run: exitCode(replay.Run)},
+	{Name: "train", Summary: "门控模型训练", Run: exitCode(train.Run)},
 }
 
-// pending 是尚未迁进来的旧入口。它们的二进制仍然可用，
-// 只是还没有 neko-mcp 子命令——列在这里是为了让人知道去哪找。
-var pending = []struct{ Name, Binary, Summary string }{
-	{"chat", "neko-chat", "本地对话循环"},
-	{"context", "neko-context", "多角色上下文投递"},
-	{"emote", "astrbox-emote", "表情库构建与检索"},
-	{"metrics", "astrbox-metrics", "离线指标报告"},
-	{"nightly", "astrbox-nightly", "夜间衰减 + 分类 + 修复"},
-	{"replay", "astrbox-replay", "审计交互日志里的补偿包"},
-	{"train", "astrbox-train", "门控模型训练"},
+// exitCode 把「返回退出码」的老式入口适配成 error。
+//
+// 这些命令自己把错误打到 stderr 并返回非零码，所以这里只需要一个
+// 非 nil 的哨兵让 main 也跟着退出——不再重复打印一遍。
+func exitCode(run func([]string) int) func([]string) error {
+	return func(args []string) error {
+		if code := run(args); code != 0 {
+			return errAlreadyReported
+		}
+		return nil
+	}
 }
+
+// errAlreadyReported 表示错误已经由子命令自己打印过了。
+var errAlreadyReported = errors.New("命令失败（原因见上）")
 
 func main() {
 	if len(os.Args) < 2 {
@@ -85,13 +104,6 @@ func usage() {
 	sort.Strings(names)
 	for _, name := range names {
 		fmt.Fprintf(os.Stderr, "  %-10s %s\n", name, byName[name].Summary)
-	}
-	if len(pending) > 0 {
-		fmt.Fprintln(os.Stderr)
-		fmt.Fprintln(os.Stderr, "尚未并入的子命令（用对应的旧二进制）:")
-		for _, item := range pending {
-			fmt.Fprintf(os.Stderr, "  %-10s bin/%-16s %s\n", item.Name, item.Binary, item.Summary)
-		}
 	}
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "每个子命令支持 -h 查看自己的参数。")

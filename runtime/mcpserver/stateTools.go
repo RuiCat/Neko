@@ -12,6 +12,11 @@ import (
 
 type tickArgs struct {
 	Scope string `json:"scope,omitempty" jsonschema:"作用范围：* 全部 / 角色基础[*] 只处理 NPC"`
+	// AdvanceMinutes 先推进世界时钟再跑 tick（0 = 时钟不动）。
+	//
+	// 没有它的时候，MCP 客户端只能调 world_clock 单独推进时间，而代谢是按
+	// 「本 tick 实际推进的分钟数」结算的——于是时钟走了、饱食却不变。
+	AdvanceMinutes int `json:"advance_minutes,omitempty" jsonschema:"先推进的分钟数；填 0 表示不推进时钟。同时驱动代谢结算"`
 }
 
 type resolveArgs struct {
@@ -23,10 +28,12 @@ type resolveArgs struct {
 
 func (s *Server) addStateMachineTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "state_machine_tick",
-		Description: "推进状态机一个周期；返回 transitions 与 conflicts。",
+		Name: "state_machine_tick",
+		Description: "推进状态机一个周期；返回 transitions 与 conflicts。" +
+			"传 advance_minutes 会先推进世界时钟再结算，代谢（饱食/饥饿/疲劳）按推进的分钟数变化；" +
+			"不传则时钟不动、代谢也不动。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args tickArgs) (*mcp.CallToolResult, any, error) {
-		result, err := s.RunTick(args.Scope, TickOptions{})
+		result, err := s.RunTick(args.Scope, TickOptions{AdvanceMinutes: args.AdvanceMinutes})
 		if err != nil {
 			return fail("状态机执行后保存失败: %s", err)
 		}
