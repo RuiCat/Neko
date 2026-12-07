@@ -217,7 +217,7 @@ Observation v2 / 会话黑板 → 主会话注入）。它够用来「发一句�
 | **C 升级式** ✅ | 首发走 A；`rqEscalate`（15 分钟未响应）走 Go 钩子投递**排队回合**（normal） | 脚本 + 少量 Go | ~30 分钟 | 只在真要饿坏时才叫醒 |
 
 C 的取舍理由：日常需求不打扰对话，只在「空腹 1.5 小时仍无人管」时才起一个回合，
-与 `docs/dsh-plugin.md` 里 `clockIdleStepMinutes` 的空闲慢速推进思路一致。
+与旧 DSH 插件里 `clockIdleStepMinutes` 的空闲慢速推进思路一致（该插件已移除）。
 
 ### 6.1 C 的落地：为什么不能用 `@事件` + routes
 
@@ -248,7 +248,7 @@ func (s *Server) SetEscalationPublisher(publish func(entityID, text string))
 且新值 `>= 2` 时，读出该实体的 `请求.提示` 全文交出去。
 
 ```go
-// cmd/dsh-mcp/main.go 接线
+// 接线位置（原 cmd/dsh-mcp/main.go，该二进制已移除）
 mcpServer.SetEscalationPublisher(func(entityID, text string) {
     contextID, ok := contextDriver.ContextForEntity(entityID)   // 新增，~10 行
     if !ok { return }                                          // 未绑定的实体不叫醒
@@ -257,7 +257,7 @@ mcpServer.SetEscalationPublisher(func(entityID, text string) {
         Priority:  driver.PRIORITY_NORMAL,                     // 排队，不打断
         Source:    "escalation:" + entityID,
     })
-    if err != nil { log.Printf("dsh-mcp: 兜底升级投递失败: %v", err) }
+    if err != nil { log.Printf("兜底升级投递失败: %v", err) }
 })
 ```
 
@@ -289,7 +289,7 @@ func (d *Driver) ContextForEntity(entityID string) (string, bool) {
 | `scripts/kernel/status/statusTick.neko:9700` | 投影 `角色状态.清洁 = 生活.清洁` |
 | `runtime/driver/driver.go` | 新增 `ContextForEntity`（~10 行） |
 | `runtime/mcpserver/publish.go` | 新增 `SetEscalationPublisher` + `请求.已发 >= 2` 分支（~30 行） |
-| `cmd/dsh-mcp/main.go` | 接线升级出口（~15 行） |
+| ~~`cmd/dsh-mcp/main.go`~~ | 已移除；现由 `runtime/mcpserver/publish.go` 记诊断，投递通道未接 |
 | `docs/cognition-layers.md` | 补一节「兜底请求」，并在优先级表加 8700 段 |
 | `docs/script-push.md` | 说明 `交互.推送` 现在是请求行的出口之一，不是入口 |
 

@@ -1,5 +1,9 @@
 # Observation v2：冻结接口契约
 
+> **状态说明（2026-12-07）**：这套契约原本由 DSH 的 JS 插件（`plugins/dsh-astrbox/lib/*.mjs`）实现，
+> 该目录已移除。服务端侧的消息格式仍由 `ws` 库沿用，本文作为**格式参考**保留；
+> 文中提到的 `.mjs` 模块路径均已不存在。
+
 > 状态：**冻结**。Go 控制面与桥接插件按本文件实现，任何字段变更必须先改本文件。
 > 上层设计见 [observation-v2-design.md](observation-v2-design.md)。
 

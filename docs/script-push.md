@@ -1,7 +1,8 @@
 # 脚本 → 大模型 推送（Neko 脚本发消息）
 
-> 状态：已实现（2026-11-16）。脚本不直接连 DSH，而是把一条文本写成**可观测状态**；
-> Observation v2 把它作为一次状态变化，由 dsh-astrbox 插件推给**绑定了该实体的主会话**。
+> 状态：已实现（2026-11-16），**推送出口已变更（2026-12-07）**。脚本仍然不直接连模型，
+> 而是把一条文本写成**可观测状态**；Observation v2 把它作为一次状态变化，改由 `ws` 库
+> 按分区（实体）推给订阅方。原文中的「dsh-astrbox 插件推给绑定了该实体的主会话」已作废。
 
 ## 1. 脚本写法
 
@@ -65,7 +66,7 @@ dsh-astrbox 插件 renderDelta：`- 交互.推送.消息:  → 猫猫想主人�
 | 前提 | 说明 |
 |---|---|
 | 插件订阅开启 | `subscriptionEnabled`（默认 `true`） |
-| 实体已绑定主会话 | `qqbotBots.bindings()` 条目需带 `entity` + `mainSessionId`；没有绑定不推（见 `docs/dsh-plugin.md`「角色实体绑定」） |
+| 实体已绑定主会话 | `qqbotBots.bindings()` 条目需带 `entity` + `mainSessionId`；没有绑定不推（DSH 插件「角色实体绑定」一节随 `plugins/` 一同移除） |
 | 路径不是 noise | Observation 策略 `defaultTier=normal`，新路径默认 normal；若 `observation.json` 把 `交互.*` 设为 `noise` 则不会推送 |
 | 主会话在线 | 插件在 agent 离线时跳过该次推送（下个 tick 不补内容，按游标） |
 | 黑板通道需显式订阅 | 观测通道按绑定自动推；会话黑板必须 `astrbox_board op=subscribe scope=global` 才注入 |
