@@ -6,11 +6,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
+// 日志器现在走 vfs.FS：测试把临时目录当作作用域根，日志目录是根下的相对路径，
+// 于是「写到哪」由 FS 决定，而不是硬编码的磁盘路径。
 func TestStateLoggerWritesDailyJSONL(t *testing.T) {
 	dir := t.TempDir()
-	logger := NewStateLogger(dir, 7)
+	logger := NewStateLogger(osfs.New(dir), "logs", 7)
 	result := TickResult{
 		TickID: "t1", Status: "ok",
 		Transitions: []Transition{{EntityID: "猫猫", RuleID: "r1"}},
@@ -23,7 +27,7 @@ func TestStateLoggerWritesDailyJSONL(t *testing.T) {
 		t.Fatalf("log: %v", err)
 	}
 	name := "state_" + time.Now().Format("2006-01-02") + ".log"
-	raw, err := os.ReadFile(filepath.Join(dir, name))
+	raw, err := os.ReadFile(filepath.Join(dir, "logs", name))
 	if err != nil {
 		t.Fatalf("read log: %v", err)
 	}
@@ -37,11 +41,14 @@ func TestStateLoggerWritesDailyJSONL(t *testing.T) {
 
 func TestStateLoggerPrunesOldFiles(t *testing.T) {
 	dir := t.TempDir()
-	old := filepath.Join(dir, "state_2000-01-01.log")
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(dir, "logs", "state_2000-01-01.log")
 	if err := os.WriteFile(old, []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	logger := NewStateLogger(dir, 1)
+	logger := NewStateLogger(osfs.New(dir), "logs", 1)
 	if err := logger.Log(TickResult{
 		TickID: "t2", Status: "ok",
 		Transitions: []Transition{{EntityID: "猫猫", RuleID: "r1"}},
@@ -55,12 +62,12 @@ func TestStateLoggerPrunesOldFiles(t *testing.T) {
 
 func TestStateLoggerSkipsEmptyTick(t *testing.T) {
 	dir := t.TempDir()
-	logger := NewStateLogger(dir, 7)
+	logger := NewStateLogger(osfs.New(dir), "logs", 7)
 	if err := logger.Log(TickResult{TickID: "empty", Status: "ok"}, "*", nil); err != nil {
 		t.Fatalf("log: %v", err)
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	entries, err := os.ReadDir(filepath.Join(dir, "logs"))
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {

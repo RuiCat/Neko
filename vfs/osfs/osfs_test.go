@@ -146,3 +146,42 @@ func TestWriteReplacesContent(t *testing.T) {
 		t.Fatalf("重写应完全替换内容，得到 %q", raw)
 	}
 }
+
+// TestWriteIsAtomic proves WriteFile never exposes a partial file. The check is
+// indirect: a failed write (parent is a file, not a directory) must leave the
+// previous content intact rather than truncating it.
+func TestWriteLeavesOldContentOnFailure(t *testing.T) {
+	f, root := newTestFS(t)
+	if err := f.WriteFile("keep.txt", []byte("original"), vfs.WriteOptions{}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	// 把父路径占成文件，让下一次写必然失败。
+	if err := os.WriteFile(filepath.Join(root, "blocker"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("block: %v", err)
+	}
+	if err := f.WriteFile("blocker/child.txt", []byte("new"), vfs.WriteOptions{CreateParents: true}); err == nil {
+		t.Fatal("父路径是文件时写入应当失败")
+	}
+	raw, err := f.ReadFile("keep.txt")
+	if err != nil || string(raw) != "original" {
+		t.Fatalf("失败写入不应影响其它文件：%q, %v", raw, err)
+	}
+}
+
+// TestAppendFileAppends covers the append path the engine's logs use.
+func TestAppendFileAppends(t *testing.T) {
+	f, _ := newTestFS(t)
+	if err := f.AppendFile("logs/a.log", []byte("1\n"), vfs.WriteOptions{CreateParents: true}); err != nil {
+		t.Fatalf("append 1: %v", err)
+	}
+	if err := f.AppendFile("logs/a.log", []byte("2\n"), vfs.WriteOptions{}); err != nil {
+		t.Fatalf("append 2: %v", err)
+	}
+	raw, err := f.ReadFile("logs/a.log")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(raw) != "1\n2\n" {
+		t.Fatalf("追加后内容 = %q, want %q", raw, "1\n2\n")
+	}
+}

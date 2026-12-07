@@ -1,11 +1,12 @@
 package engine
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/neko/entity"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 func TestConfiguredStateGroup(t *testing.T) {
@@ -29,7 +30,7 @@ func TestConfiguredStateGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine := New(store)
-	machine.SetDecisionLog(filepath.Join(dir, "llm_decisions.json"))
+	machine.SetDecisionLog(osfs.New(dir), "llm_decisions.json")
 	empty := ""
 	machine.AddRule(Rule{
 		ID: "rA", Match: "猫猫", Enabled: true,

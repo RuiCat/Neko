@@ -10,6 +10,8 @@
 // files) get their own interfaces.
 package entity
 
+import "github.com/RuiCat/Neko/vfs"
+
 // Store is everything the engine, the function interpreter, the event bridge
 // and the script registry need from storage.
 //
@@ -52,6 +54,10 @@ type Store interface {
 
 	// Persistence the engine triggers after a mutation.
 	Save() error
+
+	// FileSystem is the scope this store lives in, so callers that need to write
+	// alongside it (logs, snapshots) use the same tree.
+	FileSystem() vfs.FS
 
 	// Creation hook. It is a method rather than an exported field so the whole
 	// surface stays one interface: the event bridge, the monitor and the

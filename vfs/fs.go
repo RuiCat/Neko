@@ -48,7 +48,18 @@ type FS interface {
 	ReadFile(name string) ([]byte, error)
 
 	// WriteFile replaces (or creates) one file.
+	//
+	// The write must be atomic: a reader either sees the old content or the new
+	// one, never a partial file. The os backend gets this from temp+rename; a
+	// database backend gets it from the transaction. Callers rely on it — the
+	// entity store swaps its whole state file on every Save.
 	WriteFile(name string, data []byte, opts WriteOptions) error
+
+	// AppendFile appends data to a file, creating it (and missing parents) when
+	// absent. It exists because the engine's logs are append-only: rewriting a
+	// day's log on every tick would be pointless work, and a database backend
+	// can implement this as an insert.
+	AppendFile(name string, data []byte, opts WriteOptions) error
 
 	// Remove deletes one file. A missing path is not an error (idempotent), so
 	// callers do not have to probe first.

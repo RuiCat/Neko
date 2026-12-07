@@ -4,9 +4,9 @@ package entity
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // SetTemplateParents stores or clears the explicit parents of one template.
@@ -75,16 +75,14 @@ func (s *MemStore) Ancestors(typeName string) []string {
 func (s *MemStore) saveParentsFile(typeName string) error {
 	parents := s.GetTemplateParents(typeName)
 	name := strings.ReplaceAll(typeName, ":", "_")
-	path := filepath.Join(s.dataDir, "templates", name+".parents.json")
+	path := "templates/" + name + ".parents.json"
 	if len(parents) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
+		// Remove 幂等，缺文件不报错。
+		return s.fs.Remove(path)
 	}
 	raw, err := json.MarshalIndent(parents, "", "  ")
 	if err != nil {
 		return err
 	}
-	return atomicWrite(path, raw)
+	return s.fs.WriteFile(path, raw, vfs.WriteOptions{Author: "entity", CreateParents: true})
 }
