@@ -39,7 +39,7 @@ func (f *fakeCaller) Register(def neko.FuncDef) error {
 
 func (f *fakeCaller) Unregister(name string) { delete(f.defs, name) }
 
-func newStore(t *testing.T) *entity.Store {
+func newStore(t *testing.T) entity.Store {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "templates"), 0o755); err != nil {

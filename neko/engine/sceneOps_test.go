@@ -10,7 +10,7 @@ import (
 )
 
 // newSceneStore builds a store with one NPC in scene S001-LR plus that scene.
-func newSceneStore(t *testing.T) *entity.Store {
+func newSceneStore(t *testing.T) entity.Store {
 	t.Helper()
 	store := entity.NewStore(t.TempDir())
 	if err := store.Load(); err != nil {
@@ -29,7 +29,7 @@ func newSceneStore(t *testing.T) *entity.Store {
 }
 
 // sceneEvents reads one scene's event list.
-func sceneEvents(t *testing.T, store *entity.Store, sceneID string) []any {
+func sceneEvents(t *testing.T, store entity.Store, sceneID string) []any {
 	t.Helper()
 	ent := store.Get(sceneID)
 	if ent == nil {
@@ -40,7 +40,7 @@ func sceneEvents(t *testing.T, store *entity.Store, sceneID string) []any {
 }
 
 // applySceneOp runs one unconditional rule action against 猫猫.
-func applySceneOp(t *testing.T, store *entity.Store, op Op) TickResult {
+func applySceneOp(t *testing.T, store entity.Store, op Op) TickResult {
 	t.Helper()
 	machine := New(store)
 	machine.AddRule(Rule{

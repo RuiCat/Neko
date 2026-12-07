@@ -40,7 +40,7 @@ type EventRecord struct {
 // Bus holds registered events and dispatches them to handlers.
 type Bus struct {
 	mu           sync.RWMutex
-	store        *entity.Store
+	store        entity.Store
 	caller       Caller
 	defs         map[string]neko.EventDef
 	inFlight     int
@@ -50,7 +50,7 @@ type Bus struct {
 }
 
 // NewBus creates an event bus bound to a store and a function caller.
-func NewBus(store *entity.Store, caller Caller) *Bus {
+func NewBus(store entity.Store, caller Caller) *Bus {
 	return &Bus{store: store, caller: caller, defs: map[string]neko.EventDef{}, historyLimit: 128}
 }
 

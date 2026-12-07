@@ -63,7 +63,7 @@ func corpusFilePath(t *testing.T, name string) string {
 }
 
 // newExecutorFrom registers every function found in one corpus script.
-func newExecutorFrom(t *testing.T, store *entity.Store, script string) *Executor {
+func newExecutorFrom(t *testing.T, store entity.Store, script string) *Executor {
 	t.Helper()
 	executor := New(store)
 	for _, definition := range loadCorpusFuncs(t, script) {
@@ -75,7 +75,7 @@ func newExecutorFrom(t *testing.T, store *entity.Store, script string) *Executor
 }
 
 // newCorpusNPC creates a 猫猫 entity carrying the fields the corpus writes.
-func newCorpusNPC(t *testing.T) (*entity.Store, *entity.Entity) {
+func newCorpusNPC(t *testing.T) (entity.Store, *entity.Entity) {
 	t.Helper()
 	store := entity.NewStore(t.TempDir())
 	store.AddTemplate("角色基础", map[string]any{
@@ -244,7 +244,7 @@ func TestSeasonFunction(t *testing.T) {
 
 // sceneFixture is the temporary store used by the scene_assets tests.
 type sceneFixture struct {
-	store    *entity.Store
+	store    entity.Store
 	cat      *entity.Entity
 	flower   *entity.Entity
 	executor *Executor

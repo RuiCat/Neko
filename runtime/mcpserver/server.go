@@ -30,7 +30,7 @@ import (
 
 // Server bundles the engine components behind one MCP server.
 type Server struct {
-	store       *entity.Store
+	store       entity.Store
 	machine     *engine.StateMachine
 	registry    *registry.Registry
 	logger      *engine.StateLogger
@@ -85,7 +85,7 @@ type Server struct {
 }
 
 // New builds an MCP server over an initialized store, engine and registry.
-func New(store *entity.Store, machine *engine.StateMachine, reg *registry.Registry) *Server {
+func New(store entity.Store, machine *engine.StateMachine, reg *registry.Registry) *Server {
 	return &Server{store: store, machine: machine, registry: reg}
 }
 

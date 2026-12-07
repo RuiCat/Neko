@@ -82,7 +82,7 @@ type FunctionSink interface {
 type Registry struct {
 	mu          sync.Mutex
 	sourcesMu   sync.RWMutex
-	store       *entity.Store
+	store       RegistryStore
 	engine      *engine.StateMachine
 	path        string
 	scriptsDir  string
@@ -96,7 +96,7 @@ type Registry struct {
 var scriptNamePattern = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
 // New loads scripts.json and returns a registry.
-func New(store *entity.Store, machine *engine.StateMachine, path, scriptsDir string) (*Registry, error) {
+func New(store RegistryStore, machine *engine.StateMachine, path, scriptsDir string) (*Registry, error) {
 	reg := &Registry{
 		store: store, engine: machine, path: path, scriptsDir: scriptsDir,
 		entries: map[string]*Entry{},
@@ -554,4 +554,14 @@ func bootstrapPass(raw []byte) int {
 	default:
 		return 3
 	}
+}
+
+// RegistryStore is what the registry needs from storage: the generic engine
+// surface plus the JSON-backend template sidecars it writes when a template
+// changes. Declared here rather than on entity.Store so a database backend only
+// has to satisfy this when it actually substitutes for the registry's writer.
+type RegistryStore interface {
+	entity.Store
+	entity.TemplatePersister
+	entity.TemplateLister
 }

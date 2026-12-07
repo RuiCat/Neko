@@ -44,7 +44,7 @@ func loadScriptFunction(t *testing.T, scriptName, functionName string) neko.Func
 
 // newFuncCallFixture builds a 世界/猫猫 store plus a machine wired (or not) to
 // the real function executor.
-func newFuncCallFixture(t *testing.T, withCaller bool) (*StateMachine, *entity.Store) {
+func newFuncCallFixture(t *testing.T, withCaller bool) (*StateMachine, entity.Store) {
 	t.Helper()
 	store := entity.NewStore(t.TempDir())
 	store.AddTemplate("世界", map[string]any{

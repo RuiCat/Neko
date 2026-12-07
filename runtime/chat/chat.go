@@ -27,7 +27,7 @@ const DEFAULT_MAX_RECENT = 6
 
 // Options wires one chat loop.
 type Options struct {
-	Store     *entity.Store
+	Store     entity.Store
 	Schema    hardstate.Schema
 	Sequence  *hardstate.Sequence
 	Board     *blackboard.Board

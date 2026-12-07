@@ -7,7 +7,7 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 )
 
-func newMultiStore(t *testing.T) *entity.Store {
+func newMultiStore(t *testing.T) entity.Store {
 	t.Helper()
 	store := newTestStore(t)
 	store.AddTemplate("场景", map[string]any{"事件": []any{}, "在场": []any{}})

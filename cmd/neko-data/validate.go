@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/RuiCat/Neko/runtime/bootstrap"
@@ -16,11 +15,7 @@ func runValidate(runtime *bootstrap.Runtime) error {
 	problems := []string{}
 
 	// 1) 模板文件齐全 + 父链 sidecar 齐全
-	names := make([]string, 0, len(runtime.Store.Templates()))
-	for name := range runtime.Store.Templates() {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := runtime.Store.ListTemplates()
 	for _, name := range names {
 		file := filepath.Join(runtime.DataDir, "templates", strings.ReplaceAll(name, ":", "_")+".json")
 		if _, err := os.Stat(file); err != nil {

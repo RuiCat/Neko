@@ -17,7 +17,7 @@ import (
 	"github.com/RuiCat/Neko/neko/function"
 )
 
-func newKernelFixRuntime(t *testing.T) (*entity.Store, *engine.StateMachine, *entity.Entity) {
+func newKernelFixRuntime(t *testing.T) (RegistryStore, *engine.StateMachine, *entity.Entity) {
 	t.Helper()
 	dataDir := t.TempDir()
 	store := entity.NewStore(dataDir)

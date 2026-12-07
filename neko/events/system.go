@@ -14,17 +14,17 @@ type FuncRegistry interface {
 
 // System owns the event bus, the schema bridge and the function registry.
 type System struct {
-	store  *entity.Store
+	store  entity.Store
 	funcs  FuncRegistry
 	bus    *Bus
 	bridge *Bridge
 }
 
 // NewSystem wires the bus and bridge around a function registry.
-func NewSystem(store *entity.Store, funcs FuncRegistry) *System {
+func NewSystem(store entity.Store, funcs FuncRegistry) *System {
 	bus := NewBus(store, funcs)
 	bridge := NewBridge(store, bus)
-	store.OnCreate = func(ent *entity.Entity) { bridge.Attach(ent) }
+	store.SetOnCreate(func(ent *entity.Entity) { bridge.Attach(ent) })
 	return &System{store: store, funcs: funcs, bus: bus, bridge: bridge}
 }
 

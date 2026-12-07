@@ -18,11 +18,11 @@ const MATERIAL_TYPE = "素材"
 // It reads the store on every call, so a settlement that creates a material is
 // visible to the next judgment without rebuilding the view.
 type ItemsView struct {
-	store *entity.Store
+	store entity.Store
 }
 
 // NewItemsView binds the view to one entity store. The view never writes.
-func NewItemsView(store *entity.Store) ItemsView {
+func NewItemsView(store entity.Store) ItemsView {
 	return ItemsView{store: store}
 }
 
