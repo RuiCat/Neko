@@ -20,6 +20,22 @@ func (p *Pusher) Wire() {
 	p.wireDiagnostics()
 	p.wireObservation()
 	p.wireEntityChanges()
+	p.wireWorkspace()
+}
+
+// wireWorkspace 接工作区变化：推一条轻量事件到该实体分区与聚合分区。
+//
+// 只推「哪个区域、什么操作、哪个 id」——客户端要细节自己来读。
+// 推送里塞整份数据会让帧体积失控（一个记事本可能几百 KB）。
+func (p *Pusher) wireWorkspace() {
+	if p.mcp == nil {
+		return
+	}
+	p.mcp.SetWorkspaceObserver(func(entityID, area, op, id string) {
+		fields := map[string]any{"entity": entityID, "area": area, "op": op, "id": id}
+		p.publishTyped(entityID, TopicState, "workspace", fields)
+		p.publishTyped(PartitionAll, TopicState, "workspace", fields)
+	})
 }
 
 // wireTick 接 tick 结果：缓存一份给 REST，同一条再推给订阅 tick 的连接。

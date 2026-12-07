@@ -78,7 +78,8 @@ func TestE2EGateTeachAndStatus(t *testing.T) {
 	}
 
 	// 非法样本整批拒绝，状态不变。
-	text := toolText(t, session, "gate_teach", map[string]any{
+	// 用 toolFailText：这里期望的就是 isError=true，而 toolText 会把它当失败。
+	text := toolFailText(t, session, "gate_teach", map[string]any{
 		"samples": []any{map[string]any{"target_expert": "表达偏好"}},
 	})
 	if !strings.Contains(text, "❌") {
@@ -137,4 +138,34 @@ func TestE2EGateTrainInvokesScript(t *testing.T) {
 	if code := session.shutdown(t); code != EXIT_OK {
 		t.Fatalf("exit code = %d (stderr=%s)", code, session.stderr.String())
 	}
+}
+
+// toolFailText 调一个「预期失败」的工具，返回它的文本内容。
+//
+// 与 toolText 的区别：isError=true 在这里是**期望结果**，不是意外。
+// 工具级失败现在带 IsError 标记（客户端据此区分失败与正常文本），
+// 所以想验证「被拒绝」的用例必须走这条路。
+func toolFailText(t *testing.T, session *stdioSession, name string, arguments map[string]any) string {
+	t.Helper()
+	response, err := session.requestErr("tools/call", map[string]any{"name": name, "arguments": arguments})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if rpcError, ok := response["error"]; ok {
+		t.Fatalf("%s 应是工具级失败而不是协议错误: %v", name, rpcError)
+	}
+	result, ok := response["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("%s 缺少 result: %v", name, response)
+	}
+	if isError, _ := result["isError"].(bool); !isError {
+		t.Fatalf("%s 应带 isError 标记（工具级失败必须能被客户端识别）: %v", name, result)
+	}
+	items, _ := result["content"].([]any)
+	if len(items) == 0 {
+		t.Fatalf("%s 缺少 content", name)
+	}
+	item, _ := items[0].(map[string]any)
+	text, _ := item["text"].(string)
+	return text
 }

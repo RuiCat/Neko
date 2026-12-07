@@ -1,0 +1,499 @@
+// workspaceTools.go 是实体工作区的四类工具：文件 / 记忆 / 任务 / 对话。
+//
+// 所有工具都只在自己的工作区内读写：实体 id 来自连接绑定（Principal.Entity），
+// 不接受参数里传的实体 id。这是隔离的根——一旦允许传参，Header 约束就形同虚设。
+package mcpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
+
+	nekomcp "github.com/RuiCat/Neko/mcp"
+	"github.com/RuiCat/Neko/vfs"
+	"github.com/RuiCat/Neko/workspace"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// MAX_FILE_BYTES 限制单次读写的文件大小（1 MiB）。
+//
+// 上限的意义不是省磁盘，是保护上下文：模型一次读进 10 MiB 文本会把窗口撑爆，
+// 而且这类调用通常是误操作。
+const MAX_FILE_BYTES = 1 << 20
+
+// workspaceOf 取当前连接绑定的实体工作区。
+//
+// 没有绑定实体时返回错误而不是「用默认实体」：工作区是有归属的数据，
+// 猜一个实体等于写进别人的目录。
+func (s *Server) workspaceOf(ctx context.Context) (*workspace.Workspace, error) {
+	if s.workspaces == nil {
+		return nil, errors.New("工作区未启用")
+	}
+	principal, ok := nekomcp.PrincipalFrom(ctx)
+	if !ok || strings.TrimSpace(principal.Entity) == "" {
+		return nil, errors.New("这个连接没有绑定实体（请带 X-Neko-Entity 或配置 principals.entity）")
+	}
+	ws := s.workspaces.For(principal.Entity)
+	if err := ws.Ensure(); err != nil {
+		return nil, fmt.Errorf("准备工作区失败: %w", err)
+	}
+	return ws, nil
+}
+
+// SetWorkspaces 安装工作区管理器（装配时调用一次）。
+func (s *Server) SetWorkspaces(manager *workspace.Manager) { s.workspaces = manager }
+
+// addWorkspaceTools 注册四类工具。
+func (s *Server) addWorkspaceTools(server *sdk.Server) {
+	s.addFileTools(server)
+	s.addMemoryTools(server)
+	s.addTaskTools(server)
+	s.addTalkTools(server)
+}
+
+// ── 文件 ────────────────────────────────────────────────
+
+// fsListArgs 是 fs_list 的参数。
+type fsListArgs struct {
+	Dir string `json:"dir,omitempty" jsonschema:"工作区内的目录；留空表示 files/ 根"`
+}
+
+// fsReadArgs 是 fs_read 的参数。
+type fsReadArgs struct {
+	Path string `json:"path" jsonschema:"工作区 files/ 下的相对路径"`
+}
+
+// fsWriteArgs 是 fs_write 的参数。
+type fsWriteArgs struct {
+	Path    string `json:"path" jsonschema:"工作区 files/ 下的相对路径"`
+	Content string `json:"content" jsonschema:"要写入的文本（覆盖）"`
+	Append  bool   `json:"append,omitempty" jsonschema:"true 表示追加而不是覆盖"`
+}
+
+// fsDeleteArgs 是 fs_delete 的参数。
+type fsDeleteArgs struct {
+	Path string `json:"path" jsonschema:"要删除的相对路径"`
+}
+
+func (s *Server) addFileTools(server *sdk.Server) {
+	sdk.AddTool(server, &sdk.Tool{
+		Name: "fs_list",
+		Description: "列出自己工作区 files/ 下的文件（文件名、大小、修改时间）。" +
+			"工作区是私有的：看不到其他实体的文件。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsListArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		dir := strings.TrimSpace(args.Dir)
+		if dir == "" {
+			dir = "."
+		}
+		infos, err := ws.Files().List(dir)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return jsonResult(map[string]any{"dir": dir, "entries": []any{}})
+			}
+			return fail("列目录失败: %s", err)
+		}
+		entries := make([]map[string]any, 0, len(infos))
+		for _, info := range infos {
+			entries = append(entries, map[string]any{
+				"name": info.Name, "dir": info.IsDir(),
+				"size": info.Size, "modified": info.ModTime,
+			})
+		}
+		return jsonResult(map[string]any{"dir": dir, "entries": entries})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "fs_read",
+		Description: fmt.Sprintf("读自己工作区 files/ 下的一个文件（上限 %d 字节）。", MAX_FILE_BYTES),
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsReadArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		path := strings.TrimSpace(args.Path)
+		if path == "" {
+			return fail("缺少 path")
+		}
+		info, err := ws.Files().Stat(path)
+		if err != nil {
+			return fail("读不到 %s: %s", path, err)
+		}
+		if info.Size > MAX_FILE_BYTES {
+			return fail("文件 %s 有 %d 字节，超过上限 %d；用 fs_list 看看是不是选错了", path, info.Size, MAX_FILE_BYTES)
+		}
+		raw, err := ws.Files().ReadFile(path)
+		if err != nil {
+			return fail("读不到 %s: %s", path, err)
+		}
+		return jsonResult(map[string]any{"path": path, "size": len(raw), "content": string(raw)})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name: "fs_write",
+		Description: "写自己工作区 files/ 下的一个文件。默认覆盖；append=true 表示追加。" +
+			"父目录会自动创建。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsWriteArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		path := strings.TrimSpace(args.Path)
+		if path == "" {
+			return fail("缺少 path")
+		}
+		if len(args.Content) > MAX_FILE_BYTES {
+			return fail("内容 %d 字节，超过上限 %d", len(args.Content), MAX_FILE_BYTES)
+		}
+		opts := vfsWriteOptions()
+		if args.Append {
+			err = ws.Files().AppendFile(path, []byte(args.Content), opts)
+		} else {
+			err = ws.Files().WriteFile(path, []byte(args.Content), opts)
+		}
+		if err != nil {
+			return fail("写入 %s 失败: %s", path, err)
+		}
+		mode := "覆盖"
+		if args.Append {
+			mode = "追加"
+		}
+		s.notifyWorkspace(ws, "files", "write", path)
+		return jsonResult(map[string]any{"path": path, "bytes": len(args.Content), "mode": mode})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "fs_delete",
+		Description: "删除自己工作区 files/ 下的一个文件。路径不存在不算错误。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsDeleteArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		path := strings.TrimSpace(args.Path)
+		if path == "" {
+			return fail("缺少 path")
+		}
+		if err := ws.Files().Remove(path); err != nil {
+			return fail("删除 %s 失败: %s", path, err)
+		}
+		s.notifyWorkspace(ws, "files", "delete", path)
+		return jsonResult(map[string]any{"path": path, "deleted": true})
+	})
+}
+
+// ── 记忆 ────────────────────────────────────────────────
+
+// memorySaveArgs 是 memory_save 的参数。
+type memorySaveArgs struct {
+	Summary    string   `json:"summary" jsonschema:"一句话摘要（必填）"`
+	Body       string   `json:"body,omitempty" jsonschema:"正文细节"`
+	Tags       []string `json:"tags,omitempty" jsonschema:"标签，用于检索"`
+	Importance int      `json:"importance,omitempty" jsonschema:"重要度 1..5（默认 3），越大越容易想起"`
+	Source     string   `json:"source,omitempty" jsonschema:"来源（如 对话/观察/任务）"`
+	ID         string   `json:"id,omitempty" jsonschema:"要覆盖已有记忆时填它的 id"`
+}
+
+// memoryRecallArgs 是 memory_recall 的参数。
+type memoryRecallArgs struct {
+	Query string   `json:"query,omitempty" jsonschema:"关键词（在摘要与正文里做不区分大小写的匹配）"`
+	Tags  []string `json:"tags,omitempty" jsonschema:"只取带这些标签之一的记忆"`
+	Limit int      `json:"limit,omitempty" jsonschema:"最多返回几条（默认 10）"`
+}
+
+func (s *Server) addMemoryTools(server *sdk.Server) {
+	sdk.AddTool(server, &sdk.Tool{
+		Name: "memory_save",
+		Description: "把一条记忆写进自己的工作区（落盘，跨会话保留）。" +
+			"重要度 1..5 决定它以后被检索到的优先顺序。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args memorySaveArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		id, err := ws.Memory().Save(workspace.Memory{
+			ID: strings.TrimSpace(args.ID), Summary: args.Summary, Body: args.Body,
+			Tags: args.Tags, Importance: args.Importance, Source: args.Source,
+		})
+		if err != nil {
+			return fail("保存记忆失败: %s", err)
+		}
+		s.notifyWorkspace(ws, "memory", "save", id)
+		return jsonResult(map[string]any{"id": id, "saved": true})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name: "memory_recall",
+		Description: "在自己的记忆里检索。排序优先级：重要度 → 关键词位置 → 时间。" +
+			"不传 query 和 tags 时等同于按重要度列出。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args memoryRecallArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 10
+		}
+		items, err := ws.Memory().Recall(args.Query, args.Tags, limit)
+		if err != nil {
+			return fail("检索失败: %s", err)
+		}
+		return jsonResult(map[string]any{"count": len(items), "memories": items})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "memory_list",
+		Description: "按重要度与时间列出自己的全部记忆。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args struct {
+		Limit int `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+	}) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 20
+		}
+		items, err := ws.Memory().List(limit)
+		if err != nil {
+			return fail("列举失败: %s", err)
+		}
+		return jsonResult(map[string]any{"count": len(items), "memories": items})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "memory_forget",
+		Description: "删掉自己的一条记忆。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args struct {
+		ID string `json:"id" jsonschema:"记忆 id"`
+	}) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		if strings.TrimSpace(args.ID) == "" {
+			return fail("缺少 id")
+		}
+		if err := ws.Memory().Remove(args.ID); err != nil {
+			return fail("删除失败: %s", err)
+		}
+		s.notifyWorkspace(ws, "memory", "forget", args.ID)
+		return jsonResult(map[string]any{"id": args.ID, "forgotten": true})
+	})
+}
+
+// ── 任务 ────────────────────────────────────────────────
+
+// taskAddArgs 是 task_add 的参数。
+type taskAddArgs struct {
+	Title    string   `json:"title" jsonschema:"任务标题（必填）"`
+	Priority int      `json:"priority,omitempty" jsonschema:"优先级 0..9，越大越急"`
+	Due      string   `json:"due,omitempty" jsonschema:"截止时间（自由文本）"`
+	Notes    string   `json:"notes,omitempty" jsonschema:"备注"`
+	Tags     []string `json:"tags,omitempty" jsonschema:"标签"`
+}
+
+// taskUpdateArgs 是 task_update 的参数。
+type taskUpdateArgs struct {
+	ID       string `json:"id" jsonschema:"任务 id"`
+	Status   string `json:"status,omitempty" jsonschema:"新状态：todo/doing/done/blocked/cancelled"`
+	Note     string `json:"note,omitempty" jsonschema:"这一笔的备注（进时间线）"`
+	Evidence string `json:"evidence,omitempty" jsonschema:"完成证据（命令、路径、提交号）"`
+}
+
+// taskListArgs 是 task_list 的参数。
+type taskListArgs struct {
+	Status string `json:"status,omitempty" jsonschema:"只看这个状态；留空表示全部"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+}
+
+func (s *Server) addTaskTools(server *sdk.Server) {
+	sdk.AddTool(server, &sdk.Tool{
+		Name: "task_add",
+		Description: "在自己的工作区新建一条任务。状态默认 todo。" +
+			"排序规则：doing > todo > blocked > done > cancelled，同状态下优先级高的在前。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args taskAddArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		id, err := ws.Tasks().Add(workspace.Task{
+			Title: args.Title, Priority: args.Priority, Due: args.Due,
+			Notes: args.Notes, Tags: args.Tags,
+		})
+		if err != nil {
+			return fail("新建任务失败: %s", err)
+		}
+		s.notifyWorkspace(ws, "tasks", "add", id)
+		return jsonResult(map[string]any{"id": id, "created": true})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name: "task_update",
+		Description: "改自己的一条任务：状态、备注、证据。每次改动都会进时间线。" +
+			"标 done 时建议带 evidence，方便以后核对。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args taskUpdateArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		if strings.TrimSpace(args.ID) == "" {
+			return fail("缺少 id")
+		}
+		task, err := ws.Tasks().Update(args.ID, args.Status, args.Note, args.Evidence)
+		if err != nil {
+			return fail("更新任务失败: %s", err)
+		}
+		s.notifyWorkspace(ws, "tasks", "update", task.ID)
+		return jsonResult(task)
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "task_list",
+		Description: "列出自己的任务。未完成的排在前面。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args taskListArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 20
+		}
+		tasks, err := ws.Tasks().List(args.Status, limit)
+		if err != nil {
+			return fail("列举任务失败: %s", err)
+		}
+		return jsonResult(map[string]any{"count": len(tasks), "tasks": tasks})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "task_drop",
+		Description: "删掉自己的一条任务。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args struct {
+		ID string `json:"id" jsonschema:"任务 id"`
+	}) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		if strings.TrimSpace(args.ID) == "" {
+			return fail("缺少 id")
+		}
+		if err := ws.Tasks().Remove(args.ID); err != nil {
+			return fail("删除失败: %s", err)
+		}
+		s.notifyWorkspace(ws, "tasks", "drop", args.ID)
+		return jsonResult(map[string]any{"id": args.ID, "dropped": true})
+	})
+}
+
+// ── 对话 ────────────────────────────────────────────────
+
+// talkSendArgs 是 talk_send 的参数。
+type talkSendArgs struct {
+	To    string `json:"to" jsonschema:"接收方实体 id（如 角色:梦梦）"`
+	Body  string `json:"body" jsonschema:"消息正文"`
+	Topic string `json:"topic,omitempty" jsonschema:"话题标签（可选）"`
+}
+
+// talkInboxArgs 是 talk_inbox 的参数。
+type talkInboxArgs struct {
+	Limit    int  `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+	MarkRead bool `json:"mark_read,omitempty" jsonschema:"true 表示读的同时标记已读"`
+}
+
+func (s *Server) addTalkTools(server *sdk.Server) {
+	sdk.AddTool(server, &sdk.Tool{
+		Name: "talk_send",
+		Description: "给另一个实体发一条消息：写进对方 inbox，自己留一份 outbox。" +
+			"对方不在线也没关系，下次 talk_inbox 能捞到。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args talkSendArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		message, err := s.workspaces.Send(ws.EntityID(), args.To, args.Body, args.Topic)
+		if err != nil {
+			return fail("发送失败: %s", err)
+		}
+		// 推给接收方分区：在线就能立刻看到。
+		s.notifyWorkspace(ws, "talk", "send", message.ID)
+		return jsonResult(message)
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "talk_inbox",
+		Description: "读自己收到的消息，最新的在前。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args talkInboxArgs) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 20
+		}
+		messages, err := ws.Talk().Inbox(limit)
+		if err != nil {
+			return fail("读收件箱失败: %s", err)
+		}
+		if args.MarkRead && len(messages) > 0 {
+			ids := make([]string, 0, len(messages))
+			for _, message := range messages {
+				ids = append(ids, message.ID)
+			}
+			if _, err := ws.Talk().MarkRead(ids); err != nil {
+				return fail("标记已读失败: %s", err)
+			}
+		}
+		return jsonResult(map[string]any{"count": len(messages), "messages": messages})
+	})
+
+	sdk.AddTool(server, &sdk.Tool{
+		Name:        "talk_outbox",
+		Description: "读自己发出去的消息，最新的在前。",
+	}, func(ctx context.Context, req *sdk.CallToolRequest, args struct {
+		Limit int `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+	}) (*sdk.CallToolResult, any, error) {
+		ws, err := s.workspaceOf(ctx)
+		if err != nil {
+			return fail("%s", err)
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 20
+		}
+		messages, err := ws.Talk().Outbox(limit)
+		if err != nil {
+			return fail("读发件箱失败: %s", err)
+		}
+		return jsonResult(map[string]any{"count": len(messages), "messages": messages})
+	})
+}
+
+// vfsWriteOptions 是工作区写入的通用选项。
+func vfsWriteOptions() vfs.WriteOptions { return vfs.WriteOptions{} }
+
+// notifyWorkspace 把工作区的变化推给该实体的 ws 分区与聚合分区。
+//
+// 不推内容只推「哪个区域、什么操作、哪个 id」：客户端要细节就自己来读，
+// 推送里塞整份数据会让帧体积失控（一个记事本可能几百 KB）。
+func (s *Server) notifyWorkspace(ws *workspace.Workspace, area, op, id string) {
+	if s.workspaceObserver == nil {
+		return
+	}
+	s.workspaceObserver(ws.EntityID(), area, op, id)
+}
+
+// SetWorkspaceObserver 安装工作区变化的下游消费者（ws 推送）。
+func (s *Server) SetWorkspaceObserver(observer func(entityID, area, op, id string)) {
+	s.workspaceObserver = observer
+}
