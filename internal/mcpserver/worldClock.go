@@ -42,6 +42,12 @@ func WorldEntityID() string  { return worldEntityID() }
 func worldTimePath() string  { return config.Current().WorldTimePath }
 func worldMonthPath() string { return config.Current().WorldMonthPath }
 func worldPhasePath() string { return config.Current().WorldPhasePath }
+func worldStepPath() string  { return config.Current().WorldStepPath }
+
+// WorldStepPath exposes the world field that carries this tick's step in
+// minutes; the tick writes the advanced amount there so item spoilage follows
+// the same clock as physiology.
+func WorldStepPath() string { return worldStepPath() }
 
 // Clock read/write failures the control plane maps onto 404/400 and the MCP
 // tool reports verbatim.

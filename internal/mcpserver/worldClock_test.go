@@ -51,9 +51,9 @@ func worldString(t *testing.T, world *entity.Entity, path string) string {
 	return text
 }
 
-func worldInt(t *testing.T, world *entity.Entity, path string) int {
+func entityInt(t *testing.T, ent *entity.Entity, path string) int {
 	t.Helper()
-	value, err := world.Get(path)
+	value, err := ent.Get(path)
 	if err != nil {
 		t.Fatalf("get %s: %v", path, err)
 	}
@@ -62,6 +62,11 @@ func worldInt(t *testing.T, world *entity.Entity, path string) int {
 		t.Fatalf("%s = %#v (want int)", path, value)
 	}
 	return number
+}
+
+func worldInt(t *testing.T, world *entity.Entity, path string) int {
+	t.Helper()
+	return entityInt(t, world, path)
 }
 
 func TestAdvanceWorldClockSameDay(t *testing.T) {
@@ -152,5 +157,48 @@ func TestRunTickAdvancesClockAndPersists(t *testing.T) {
 	env, _ := worldData["环境"].(map[string]any)
 	if got, _ := env["当前时间"].(string); got != "2026-08-05T17:10:00+08:00" {
 		t.Fatalf("persisted time = %q", got)
+	}
+}
+
+// TestTickSyncsElapsedMinutesWithClock pins the time axis: one tick produces
+// exactly one elapsed-minute value, and the world step plus every character's
+// 代谢.流逝分钟 must read it. A tick that does not advance the clock writes 0,
+// so 流逝分钟 > 0 guards freeze physiology instead of running on a constant.
+func TestTickSyncsElapsedMinutesWithClock(t *testing.T) {
+	server, world, _ := newClockFixture(t, "2026-08-05T17:00:00+08:00")
+	// The shipped 世界 template declares 状态.每tick分钟; the fixture builds a
+	// bare entity, so seed it the way the template would.
+	if err := world.Set(WorldStepPath(), 60); err != nil {
+		t.Fatalf("seed world step: %v", err)
+	}
+	ent, err := server.store.Create("角色:测试", "代谢内核", map[string]any{
+		"代谢": map[string]any{"流逝分钟": 60},
+	}, nil)
+	if err != nil {
+		t.Fatalf("create character: %v", err)
+	}
+
+	if _, err := server.RunTick("", TickOptions{AdvanceMinutes: 10}); err != nil {
+		t.Fatalf("run tick: %v", err)
+	}
+	if got := entityInt(t, ent, ElapsedMinutePath()); got != 10 {
+		t.Fatalf("流逝分钟 = %d, want 10 (the minutes this tick advanced)", got)
+	}
+	if got := worldInt(t, world, WorldStepPath()); got != 10 {
+		t.Fatalf("每tick分钟 = %d, want 10", got)
+	}
+
+	// Manual tick: the clock stays frozen, so the time axis must freeze too.
+	if _, err := server.RunTick("", TickOptions{}); err != nil {
+		t.Fatalf("run tick: %v", err)
+	}
+	if got := entityInt(t, ent, ElapsedMinutePath()); got != 0 {
+		t.Fatalf("流逝分钟 = %d, want 0 while the clock is frozen", got)
+	}
+	if got := worldInt(t, world, WorldStepPath()); got != 0 {
+		t.Fatalf("每tick分钟 = %d, want 0 while the clock is frozen", got)
+	}
+	if got := server.WorldTime(); got != "2026-08-05T17:10:00+08:00" {
+		t.Fatalf("WorldTime = %q, want the frozen post-advance moment", got)
 	}
 }

@@ -80,6 +80,11 @@
 | `persona` | `str` | 本地 chat 用中性兜底提示词，不含角色 |
 | `world_entity` | `str` | 世界时钟实体 id（默认沿用世界模板的 `世界`） |
 | `world_time_path` / `world_month_path` / `world_phase_path` | `str` | 世界时钟字段路径（默认 `环境.当前时间` / `环境.当前月份` / `状态.阶段`） |
+| `world_step_path` | `str` | 本 tick 步长字段（默认 `状态.每tick分钟`），tick 按实际推进量回写 |
+| `fallback_house` | `str` | 兜底房子实体 id（默认 `房子`）；缺失时启动建出来 |
+| `fallback_room` | `str` | 无位置/位置悬空的角色落到哪个房间（默认 `客厅`） |
+| `fallback_rooms` | `[{name, points}]` | 房子里的房间与各自点位，仅在建房间时使用 |
+| `elapsed_minute_path` | `str` | 角色侧「本 tick 走了几分钟」字段（默认 `代谢.流逝分钟`），与 `world_step_path` 同源写入 |
 
 ```json
 {

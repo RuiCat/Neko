@@ -173,6 +173,8 @@ dsh plugin --profile web add "link:$HOME/.dsh-neko/plugins/dsh-astrbox"
 | 空闲时 | 每 tick 推进 `clockIdleStepMinutes`（默认 1 = 慢速周期推进；设 0 则空闲暂停） |
 | 关闭 | `clockStepMinutes: 0` 且 `clockIdleStepMinutes: 0`（此时 tick 不推进时钟） |
 | 边界 | `advanceMinutes` 仅接受 `1..1440`；世界实体/字段缺失或时间不可解析 → 静默跳过，不影响 tick |
+| 联动字段 | 推进量同时写入 `世界.状态.每tick分钟` 与每个实体的 `代谢.流逝分钟`（0 = 冻结），生理/睡眠/记忆/物品变质因此与世界时间同轴 |
+| 冻结语义 | 不传 `advanceMinutes`（MCP 手动 tick、`neko-chat`）时两者都写 0：时间不走，生理不走 |
 
 控制面契约（K1 扩展）：`POST /tick` 请求体新增可选 `advanceMinutes`，响应在推进时附带
 `advanceMinutes` 与 `worldTime`。MCP 的 `state_machine_tick` 不推进时钟（手动 tick 保持只读语义）。

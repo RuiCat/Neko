@@ -35,5 +35,7 @@
   "world_entity": "世界",
   "world_time_path": "环境.当前时间",
   "world_month_path": "环境.当前月份",
-  "world_phase_path": "状态.阶段"
+  "world_phase_path": "状态.阶段",
+  "world_step_path": "状态.每tick分钟",
+  "elapsed_minute_path": "代谢.流逝分钟"
 }
