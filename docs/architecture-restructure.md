@@ -906,9 +906,51 @@ entities/角色_x003a_梦梦.db      1032 KB  角色:梦梦
 并集视图：7 个实体，全部可见
 ```
 
-### 14.5 还没做的
+### 14.5 已实施：数据读取按 Header 约束
 
-- `entity.Store` 接口里的 `View(entityID)` 方法还没有消费方：引擎现在用并集视图，
-  真正按实体隔离读（`ErrCrossEntityRead`）的路径尚未接入工具层。
-- 跨实体读的拒绝目前只在 `View()` 上生效，而引擎不走 `View()`。要收紧这一点，
-  需要工具层按 `Principal.Entity` 取 `View` 而不是并集——那是阶段 6 的活。
+上一版把「每实体一库」接上了，但数据读取仍走并集视图——这偏离了规划里
+「连接绑定实体」（`bound-entity-db-plan.md` §5）的设计。现在补上：
+
+```
+HTTP 头  X-Neko-Key / X-Neko-Entity
+   ↓ mcp.AuthMiddleware（SDK 的 AddReceivingMiddleware）
+ctx 里的 mcp.Principal{Peer, Entity, Scopes}
+   ↓ mcpserver.resolveStore(ctx)
+Router.View(Principal.Entity)   ← 只看到自己 + 全局库
+```
+
+三层各自的边界：
+
+| 层 | 知道什么 | 不知道什么 |
+|---|---|---|
+| `mcp`（框架） | 头名、Principal 的字符串字段 | 「实体」是什么、库在哪 |
+| `mcpserver` | Principal → View 的映射 | 库是 SQLite 还是 JSON |
+| `router` | 两个库怎么合并、怎么隔离 | 请求从哪来 |
+
+**工具侧改动**：`entity_state_get/set/query/delete` 等读数据的 handler 改走
+`resolveStore(ctx)`，并加 `checkEntityAccess`——`entity` 参数不再自由，
+跨角色访问直接拒绝。
+
+两个刻意保留并集的地方（都写了注释）：
+
+- `snapshotStates`：一次 tick 可能触及多个角色，快照要覆盖全部；
+- `flow_run`：结算在主体/对象/素材之间进行，不属于单一连接。
+
+### 14.6 「越权」与「不存在」必须分开
+
+`checkEntityAccess` 最初把两者混在一起，测试立刻抓到：查一个拼错的实体名
+返回「跨实体读取被拒绝」，把人误导成权限问题。现在按归属判断：
+
+| 情况 | 结果 |
+|---|---|
+| 在全局库里（场景/世界/物品） | 允许 |
+| 在自己的库里 | 允许 |
+| 在别的实体的库里 | `ErrCrossEntityRead` |
+| 哪个库都没有 | 允许（交给业务报 not-exist） |
+
+### 14.7 还没做的
+
+- `ws` 库仍未实现：WebSocket 连接要走同一条 Principal 链路。
+- `Principal.Scopes` 已定义但未在工具上强制：`Allows(group)` 还没有调用方。
+- 认证默认是「信任头」：`http_token` 非空时校验 key，否则不校验。
+  真正对外部署需要接入更完整的凭据管理。

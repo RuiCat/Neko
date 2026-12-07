@@ -61,7 +61,7 @@ func (s *Server) addStateMachineTools(server *mcp.Server) {
 			if s.diagnostics != nil && entityID != "" {
 				s.diagnostics.ClearByCodeEntity("tick.conflict.pending", entityID)
 			}
-			if err := s.store.Save(); err != nil {
+			if err := s.resolveStore(ctx).Save(); err != nil {
 				return fmt.Errorf("保存失败: %s", err)
 			}
 			return nil
@@ -84,6 +84,8 @@ func (s *Server) snapshotStates(result engine.TickResult) map[string]map[string]
 		if _, seen := snapshots[transition.EntityID]; seen {
 			continue
 		}
+		// tick 结果是跨实体的（一次 tick 可能触及多个角色），所以这里读并集：
+		// 快照要覆盖这个 tick 碰到的每一个实体，而不是某个连接绑定的那一个。
 		ent := s.store.Get(transition.EntityID)
 		if ent == nil {
 			continue

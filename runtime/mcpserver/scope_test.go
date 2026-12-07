@@ -1,0 +1,149 @@
+// Header 约束的端到端断言：连接带 X-Neko-Entity 时，工具只看到自己 + 全局库。
+package mcpserver
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	nekomcp "github.com/RuiCat/Neko/mcp"
+	"github.com/RuiCat/Neko/neko/engine"
+	"github.com/RuiCat/Neko/neko/entity"
+	registry "github.com/RuiCat/Neko/neko/script"
+	"github.com/RuiCat/Neko/store/router"
+)
+
+// scopeFixture 建全局库（含一个场景）+ 猫猫库 + 梦梦库。
+func scopeFixture(t *testing.T) (*Server, *entity.MemStore, *entity.MemStore) {
+	t.Helper()
+	world := entity.NewStore(t.TempDir())
+	if err := world.Load(); err != nil {
+		t.Fatalf("load world: %v", err)
+	}
+	world.AddTemplate("场景", map[string]any{"名称": ""})
+	world.AddTemplate("角色", map[string]any{"基础": map[string]any{"名字": ""}})
+	if _, err := world.Create("客厅", "场景", map[string]any{"名称": "客厅"}, nil); err != nil {
+		t.Fatalf("create scene: %v", err)
+	}
+
+	cat := entity.NewStore(t.TempDir())
+	if err := cat.Load(); err != nil {
+		t.Fatalf("load cat: %v", err)
+	}
+	if _, err := cat.Create("猫猫", "角色", map[string]any{"基础": map[string]any{"名字": "猫猫"}}, nil); err != nil {
+		t.Fatalf("create cat: %v", err)
+	}
+	dog := entity.NewStore(t.TempDir())
+	if err := dog.Load(); err != nil {
+		t.Fatalf("load dog: %v", err)
+	}
+	if _, err := dog.Create("梦梦", "角色", map[string]any{"基础": map[string]any{"名字": "梦梦"}}, nil); err != nil {
+		t.Fatalf("create dog: %v", err)
+	}
+
+	r := router.New(world)
+	r.Attach("猫猫", cat)
+	r.Attach("梦梦", dog)
+
+	machine := engine.New(r)
+	reg, err := registry.New(r, machine, world.FileSystem(), "scripts.json", "/")
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	server := New(r, machine, reg)
+	server.SetRouter(r)
+	server.SetResolver(nekomcp.ResolverFunc(nekomcp.HeaderPrincipal))
+	return server, cat, dog
+}
+
+// principalCtx builds a context as AuthMiddleware would for one connection.
+func principalCtx(entityID string) context.Context {
+	return nekomcp.WithPrincipal(context.Background(), nekomcp.Principal{
+		Peer: entityID, Entity: entityID,
+	})
+}
+
+// TestBoundConnectionSeesOnlyItself 是这次改动的核心断言：
+// 带了 X-Neko-Entity=猫猫 的连接，查梦梦会被拒，查场景可以。
+func TestBoundConnectionSeesOnlyItself(t *testing.T) {
+	server, _, _ := scopeFixture(t)
+	ctx := principalCtx("猫猫")
+
+	if err := server.checkEntityAccess(ctx, "梦梦"); err == nil {
+		t.Fatal("跨实体访问应被拒绝")
+	}
+	if err := server.checkEntityAccess(ctx, "猫猫"); err != nil {
+		t.Fatalf("访问自己应允许: %v", err)
+	}
+	if err := server.checkEntityAccess(ctx, "客厅"); err != nil {
+		t.Fatalf("访问全局库里的场景应允许: %v", err)
+	}
+	if err := server.checkEntityAccess(ctx, "不存在"); err != nil {
+		t.Fatalf("不存在的实体交给业务报错，不该在这里拒: %v", err)
+	}
+}
+
+// TestResolveStoreReturnsBoundView 验证取到的是那个实体的视图。
+func TestResolveStoreReturnsBoundView(t *testing.T) {
+	server, cat, _ := scopeFixture(t)
+	ctx := principalCtx("猫猫")
+
+	store := server.resolveStore(ctx)
+	if store.Get("猫猫") == nil {
+		t.Fatal("绑定视图看不到自己")
+	}
+	if store.Get("梦梦") != nil {
+		t.Fatal("绑定视图不该看到别的角色")
+	}
+	if store.Get("客厅") == nil {
+		t.Fatal("绑定视图应看到全局库的场景")
+	}
+	// 写落回自己的库。
+	if err := store.Get("猫猫").Set("基础.名字", "改过"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if err := store.Save(); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if got := cat.Get("猫猫").GetOrNone("基础.名字"); got != "改过" {
+		t.Fatalf("改动没落到猫猫自己的库: %v", got)
+	}
+}
+
+// TestUnboundConnectionFallsBackToUnion 验证没有 Principal 时行为不变。
+func TestUnboundConnectionFallsBackToUnion(t *testing.T) {
+	server, _, _ := scopeFixture(t)
+	ctx := context.Background()
+
+	store := server.resolveStore(ctx)
+	if store.Get("猫猫") == nil || store.Get("梦梦") == nil || store.Get("客厅") == nil {
+		t.Fatal("无绑定时应看到并集")
+	}
+	if err := server.checkEntityAccess(ctx, "梦梦"); err != nil {
+		t.Fatalf("无绑定时不该拒绝: %v", err)
+	}
+}
+
+// TestAuthMiddlewareInstallsPrincipal 验证中间件真的把 header 变成 Principal。
+func TestAuthMiddlewareInstallsPrincipal(t *testing.T) {
+	header := http.Header{}
+	header.Set(nekomcp.HeaderKey, "key-1")
+	header.Set(nekomcp.HeaderEntity, "猫猫")
+
+	principal, err := nekomcp.HeaderPrincipal(context.Background(), header)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if principal.Entity != "猫猫" || principal.Peer != "key-1" {
+		t.Fatalf("principal = %+v", principal)
+	}
+	if !principal.HasEntity() {
+		t.Fatal("HasEntity 应为 true")
+	}
+
+	ctx := nekomcp.WithPrincipal(context.Background(), principal)
+	got, ok := nekomcp.PrincipalFrom(ctx)
+	if !ok || got.Entity != "猫猫" {
+		t.Fatalf("PrincipalFrom = %+v, %v", got, ok)
+	}
+}

@@ -29,6 +29,7 @@ import (
 	"github.com/RuiCat/Neko/runtime/mcpserver"
 	"github.com/RuiCat/Neko/store/hardstate"
 	"github.com/RuiCat/Neko/store/journal"
+	"github.com/RuiCat/Neko/store/router"
 	"github.com/RuiCat/Neko/store/sessionboard"
 	"github.com/RuiCat/Neko/vfs/osfs"
 )
@@ -71,8 +72,11 @@ type Options struct {
 // Runtime is the assembled engine shared by astrbox-mcp and dsh-mcp. It owns
 // one store, engine, event system, registry, diagnostics store and state logger.
 type Runtime struct {
-	Config      config.Config
-	Store       entity.Store
+	Config config.Config
+	Store  entity.Store
+	// Router owns the 全局库 ⊕ 实体库 split. nil when the backend keeps one
+	// store (JSON).
+	Router      *router.Router
 	Machine     engine.Machine
 	Funcs       *function.Executor
 	Events      *events.System
@@ -124,10 +128,11 @@ func New(options Options) (*Runtime, error) {
 		return nil, err
 	}
 	// 每实体一库：全局库管场景/世界/物品与模板，角色各有一个库。
-	store, err := buildRouter(global, options.DataDir, options.StoreKind)
+	domainRouter, err := buildRouter(global, options.DataDir, options.StoreKind)
 	if err != nil {
 		return nil, err
 	}
+	store := domainRouter
 	machine := engine.New(store)
 	machine.SetDecisionLog(store.FileSystem(), "llm_decisions.json")
 	funcs := function.New(store)
@@ -250,6 +255,7 @@ func New(options Options) (*Runtime, error) {
 	runtime := &Runtime{
 		Config:          domainConfig,
 		Store:           store,
+		Router:          domainRouter,
 		Machine:         machine,
 		Funcs:           funcs,
 		Events:          eventSystem,
@@ -318,6 +324,9 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 		Store: r.Store, Machine: r.Machine, Experts: r.Experts, DataDir: r.DataDir,
 	})
 	server.SetEmoteClient(emote.NewClient(emote.Config{Dir: r.EmoteDir}))
+	// 连接绑定：请求头里的 X-Neko-Entity 决定这次调用看哪个库。
+	server.SetRouter(r.Router)
+	server.SetResolver(headerResolver())
 	return server
 }
 

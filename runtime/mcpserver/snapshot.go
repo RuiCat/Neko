@@ -20,7 +20,7 @@ func (s *Server) addStatsTool(server *mcp.Server) {
 		Name:        "stats",
 		Description: "系统统计：实体（按类型）、规则（总数/启用/优先级）、模板、脚本。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args statsArgs) (*mcp.CallToolResult, any, error) {
-		entities := s.store.ListAll()
+		entities := s.resolveStore(ctx).ListAll()
 		typeCounts := map[string]int{}
 		for _, ent := range entities {
 			typeCounts[ent.Type]++
@@ -83,7 +83,7 @@ func (s *Server) addSnapshotTool(server *mcp.Server) {
 			return fail("非法快照名: %s", err)
 		}
 		entities := map[string]any{}
-		for _, ent := range s.store.ListAll() {
+		for _, ent := range s.resolveStore(ctx).ListAll() {
 			entities[ent.ID] = map[string]any{
 				"id": ent.ID, "type": ent.Type, "keys": ent.Keys,
 				"data": ent.Snapshot(), "_meta": ent.Meta,

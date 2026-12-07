@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/neko/observation"
 	"github.com/RuiCat/Neko/store/hardstate"
 )
@@ -50,6 +51,13 @@ func (a entitySetArgs) setValues() (map[string]any, error) {
 // state gate, warns about hard-state writes and saves the store. It returns the
 // written paths in ascending order; callers must hold no state gate.
 func (s *Server) WriteEntityPaths(entityID string, values map[string]any, source string) ([]string, error) {
+	return s.writeEntityPathsIn(s.store, entityID, values, source)
+}
+
+// writeEntityPathsIn is WriteEntityPaths against an explicit store. Tool
+// handlers pass resolveStore(ctx) so the write lands in the connection's own
+// library; the control plane passes the union view.
+func (s *Server) writeEntityPathsIn(store entity.Store, entityID string, values map[string]any, source string) ([]string, error) {
 	paths := make([]string, 0, len(values))
 	for path := range values {
 		paths = append(paths, path)
@@ -60,7 +68,7 @@ func (s *Server) WriteEntityPaths(entityID string, values map[string]any, source
 	}
 	changes := make([]observation.Change, 0, len(paths))
 	err := s.WithStateWrite(func() error {
-		ent := s.store.Get(entityID)
+		ent := store.Get(entityID)
 		if ent == nil {
 			return fmt.Errorf("%w: '%s'", ErrEntityMissing, entityID)
 		}
@@ -76,7 +84,7 @@ func (s *Server) WriteEntityPaths(entityID string, values map[string]any, source
 				Path: path, From: from, To: values[path],
 			})
 		}
-		if err := s.store.Save(); err != nil {
+		if err := store.Save(); err != nil {
 			return fmt.Errorf("保存失败: %w", err)
 		}
 		return nil
@@ -92,14 +100,19 @@ func (s *Server) WriteEntityPaths(entityID string, values map[string]any, source
 // DeleteEntity removes one entity, its change board and saves the store. It
 // reports ErrEntityMissing for an unknown entity.
 func (s *Server) DeleteEntity(entityID string) error {
+	return s.deleteEntityIn(s.store, entityID)
+}
+
+// deleteEntityIn is DeleteEntity against an explicit store.
+func (s *Server) deleteEntityIn(store entity.Store, entityID string) error {
 	return s.WithStateWrite(func() error {
-		if !s.store.Delete(entityID) {
+		if !store.Delete(entityID) {
 			return fmt.Errorf("%w: '%s'", ErrEntityMissing, entityID)
 		}
 		if s.observations != nil {
 			s.observations.Delete(observation.ScopeForEntity(entityID))
 		}
-		if err := s.store.Save(); err != nil {
+		if err := store.Save(); err != nil {
 			return fmt.Errorf("保存失败: %w", err)
 		}
 		return nil
@@ -110,16 +123,21 @@ func (s *Server) DeleteEntity(entityID string) error {
 // already present, and saves the store under the shared state gate. It reports
 // created=false for an existing entity so callers can be idempotent.
 func (s *Server) CreateEntity(entityID, typeName string, data map[string]any) (bool, error) {
-	if s.store.Get(entityID) != nil {
+	return s.createEntityIn(s.store, entityID, typeName, data)
+}
+
+// createEntityIn is CreateEntity against an explicit store.
+func (s *Server) createEntityIn(store entity.Store, entityID, typeName string, data map[string]any) (bool, error) {
+	if store.Get(entityID) != nil {
 		return false, nil
 	}
 	var created bool
 	err := s.WithStateWrite(func() error {
-		ent, err := s.store.Create(entityID, typeName, data, nil)
+		ent, err := store.Create(entityID, typeName, data, nil)
 		if err != nil {
 			return err
 		}
-		if err := s.store.Save(); err != nil {
+		if err := store.Save(); err != nil {
 			return fmt.Errorf("保存失败: %w", err)
 		}
 		s.seedObservations(ent.ID, ent.Snapshot())
