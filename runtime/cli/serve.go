@@ -18,6 +18,7 @@ import (
 	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
 	"github.com/RuiCat/Neko/runtime/push"
+	"github.com/RuiCat/Neko/store/sqlite"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -78,6 +79,11 @@ func Serve(options ServeOptions) error {
 			return server.MCPServer()
 		}, nil)
 		switch {
+		// 优先看凭据库：库里只要有一条，就完全按库来——
+		// 配置文件里的 principals 不再参与，避免「两套凭据并存、谁也说不清」。
+		case runtime.Keys != nil && hasAnyKey(runtime.Keys):
+			handler = BearerAuthFromDB(handler, runtime.Keys)
+			log.Printf("astrbox: HTTP 按凭据库鉴权（Bearer）")
 		case runtime.Config.HttpToken != "":
 			handler = TokenMiddleware(handler, runtime.Config.HttpToken)
 		case len(runtime.Config.Principals) > 0:
@@ -200,6 +206,43 @@ func TokenMiddleware(next http.Handler, token string) http.Handler {
 // 凭据位置：Authorization: Bearer <token>（标准），回落 X-Neko-Key（兼容）。
 // 具体权限（Scopes / Entity）不在这里判——那是 mcp 中间件链里
 // headerResolver 的事。两层分工：这一层只回答「你是谁」，下一层回答「你能做什么」。
+// hasAnyKey 报告凭据库里是否有记录。
+func hasAnyKey(keys *sqlite.Store) bool {
+	records, err := keys.ListAPIKeys()
+	return err == nil && len(records) > 0
+}
+
+// BearerAuthFromDB 按凭据库校验 Bearer token。
+//
+// 与 BearerAuth（配置文件版）的区别只是数据来源；返回给 SDK 的 TokenInfo
+// 结构一样，所以下游（会话劫持防护、审计）不需要区分。
+func BearerAuthFromDB(next http.Handler, keys *sqlite.Store) http.Handler {
+	verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+		record, err := keys.LookupAPIKey(token)
+		if err != nil {
+			// 必须包 auth.ErrInvalidToken，否则 SDK 判成 500，
+			// 客户端会把一次 401 放大成一串重试。
+			return nil, fmt.Errorf("%w: 凭据不存在", auth.ErrInvalidToken)
+		}
+		if !record.Enabled {
+			return nil, fmt.Errorf("%w: 凭据已停用", auth.ErrInvalidToken)
+		}
+		name := record.Name
+		if name == "" {
+			name = record.Entity
+		}
+		if name == "" {
+			name = record.ID
+		}
+		return &auth.TokenInfo{
+			Scopes:     append([]string(nil), record.Scopes...),
+			UserID:     name,
+			Expiration: time.Now().AddDate(10, 0, 0),
+		}, nil
+	}
+	return auth.RequireBearerToken(verifier, nil)(next)
+}
+
 func BearerAuth(next http.Handler, cfg config.Config) http.Handler {
 	verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 		rule, found := cfg.PrincipalByKey(token)

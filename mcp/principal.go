@@ -39,6 +39,13 @@ type Principal struct {
 	Entity string
 	// Scopes limits which tool groups this caller may use. Empty means all.
 	Scopes []string
+	// Tools 是精确的工具白名单。非空时只在白名单里的工具可用——
+	// 它比 Scopes 更细：Scopes 管「哪一组」，Tools 管「具体哪一个」。
+	// 两者同时生效（先过 Scopes 再过 Tools）。
+	Tools []string
+	// Admin 表示这把凭据能管理其他凭据（key_* 工具）。
+	// 必须显式授予：默认 false 意味着「拿不到管理权」比「误给管理权」安全。
+	Admin bool
 }
 
 // HasEntity reports whether the connection is bound to an entity.
@@ -51,6 +58,22 @@ func (p Principal) Allows(group string) bool {
 	}
 	for _, scope := range p.Scopes {
 		if scope == group {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsTool reports whether one tool name is permitted.
+//
+// 空 Tools 表示不额外限制（只受 Scopes 约束）。非空时要求精确命中：
+// 白名单的意义就是「只给这几个」，模糊匹配会让它失去作用。
+func (p Principal) AllowsTool(toolName string) bool {
+	if len(p.Tools) == 0 {
+		return true
+	}
+	for _, name := range p.Tools {
+		if name == toolName {
 			return true
 		}
 	}

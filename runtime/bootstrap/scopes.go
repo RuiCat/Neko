@@ -34,6 +34,10 @@ var toolGroupPrefix = []struct {
 	{"task_", nekomcp.GroupEngine},
 	{"talk_", nekomcp.GroupEngine},
 
+	// 凭据管理：需要 admin（由 mcp.IsAdminTool 单独把关），
+	// 这里归到 engine 只是让「工具组」这一维度有答案。
+	{"key_", nekomcp.GroupEngine},
+
 	// 脚本的读写与校验。
 	{"neko_script_", nekomcp.GroupScript},
 

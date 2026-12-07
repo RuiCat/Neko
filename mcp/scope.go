@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -37,11 +38,28 @@ func ScopeMiddleware(groupOf GroupOf) Middleware {
 				return next(ctx, method, req)
 			}
 			principal, ok := PrincipalFrom(ctx)
-			if !ok || len(principal.Scopes) == 0 {
+			if !ok {
 				return next(ctx, method, req)
 			}
 			toolName := toolNameOf(req)
 			if toolName == "" {
+				return next(ctx, method, req)
+			}
+
+			// ① 工具白名单：最细的一层。设了就只给这几个。
+			if !principal.AllowsTool(toolName) {
+				return nil, fmt.Errorf("工具 %q 不在这把凭据的工具白名单里", toolName)
+			}
+
+			// ② 管理权：key_* 这类工具必须显式授予 Admin。
+			//    单独判它是因为「能管别人的凭据」和「能用工具」是两件事，
+			//    不该靠 scope 组合去推导。
+			if IsAdminTool(toolName) && !principal.Admin {
+				return nil, fmt.Errorf("工具 %q 需要管理权（admin）", toolName)
+			}
+
+			// ③ 能力组：粗粒度的一层。
+			if len(principal.Scopes) == 0 {
 				return next(ctx, method, req)
 			}
 			group := groupOf(toolName)
@@ -73,4 +91,15 @@ func toolNameOf(req Request) string {
 		return call.Name
 	}
 	return ""
+}
+
+// ADMIN_TOOL_PREFIX 是管理类工具的名字前缀。
+//
+// 用前缀而不是维护清单：新增一个 key_* 管理工具时会自动被这条规则覆盖，
+// 不会出现「新加的管理工具忘了加进保护名单」这种漏。
+const ADMIN_TOOL_PREFIX = "key_"
+
+// IsAdminTool 报告一个工具是否属于管理类。
+func IsAdminTool(toolName string) bool {
+	return strings.HasPrefix(toolName, ADMIN_TOOL_PREFIX)
 }

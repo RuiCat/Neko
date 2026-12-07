@@ -17,7 +17,6 @@ import (
 	"github.com/RuiCat/Neko/neko/events"
 	"github.com/RuiCat/Neko/neko/function"
 	"github.com/RuiCat/Neko/neko/observation"
-	"github.com/RuiCat/Neko/workspace"
 	"github.com/RuiCat/Neko/neko/script"
 	"github.com/RuiCat/Neko/persona/blackboard"
 	"github.com/RuiCat/Neko/persona/compensation"
@@ -33,7 +32,9 @@ import (
 	"github.com/RuiCat/Neko/store/journal"
 	"github.com/RuiCat/Neko/store/router"
 	"github.com/RuiCat/Neko/store/sessionboard"
+	"github.com/RuiCat/Neko/store/sqlite"
 	"github.com/RuiCat/Neko/vfs/osfs"
+	"github.com/RuiCat/Neko/workspace"
 )
 
 // Options selects the runtime locations. Empty strings follow the historical
@@ -76,6 +77,8 @@ type Options struct {
 type Runtime struct {
 	Config config.Config
 	Store  entity.Store
+	// Keys 是凭据表（只有 sqlite 后端有）；nil 表示退回配置文件模式。
+	Keys *sqlite.Store
 	// Router owns the 全局库 ⊕ 实体库 split. nil when the backend keeps one
 	// store (JSON).
 	Router      *router.Router
@@ -128,6 +131,11 @@ func New(options Options) (*Runtime, error) {
 	global, err := openStore(options)
 	if err != nil {
 		return nil, err
+	}
+	// 凭据表只有 sqlite 后端有；JSON 后端为 nil，认证退回配置文件模式。
+	var apiKeys *sqlite.Store
+	if sqliteStore, ok := global.(*sqlite.Store); ok {
+		apiKeys = sqliteStore
 	}
 	// 每实体一库：全局库管场景/世界/物品与模板，角色各有一个库。
 	domainRouter, err := buildRouter(global, options.DataDir, options.StoreKind)
@@ -257,6 +265,7 @@ func New(options Options) (*Runtime, error) {
 	runtime := &Runtime{
 		Config:          domainConfig,
 		Store:           store,
+		Keys:            apiKeys,
 		Router:          domainRouter,
 		Machine:         machine,
 		Funcs:           funcs,
@@ -317,6 +326,8 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	server.SetDataDir(r.DataDir)
 	// 实体工作区：每个实体一块独立目录，文件/记忆/任务/对话都在里面。
 	server.SetWorkspaces(workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR))
+	// 凭据表：只有 sqlite 后端有；JSON 后端为 nil，管理工具会明确报错。
+	server.SetKeys(r.Keys)
 	server.SetEventBridge(r.Events.Bridge())
 	server.SetEventBus(r.Events.Bus())
 	server.SetDiagnostics(r.Diagnostics)
@@ -339,7 +350,7 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	// 两段都是中间件，业务代码注册；框架本身不认识实体与存储。
 	server.Use(
 		// 认证 → 授权 → 作用域：三步都在中间件链里，顺序不能换。
-		nekomcp.AuthMiddleware(headerResolver()),
+		nekomcp.AuthMiddleware(headerResolver(r.Keys)),
 		nekomcp.ScopeMiddleware(toolGroup),
 		mcpserver.ScopeMiddleware(func(principal nekomcp.Principal) entity.Store {
 			if !principal.HasEntity() || r.Router == nil {

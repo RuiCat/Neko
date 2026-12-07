@@ -1439,3 +1439,119 @@ X-Neko-Entity: maomao     → 角色:猫猫
 这三条让「手写一个 `cat-full`」这种失败方式不可能再发生。
 代价是几个老测试里的短 token 失效，已更新（`keygen_test` 里的
 `cat-full` 是**故意**保留的——它测的就是「短 key 被拒」）。
+
+## 21. 凭据进数据库 + 三级权限 + 管理工具
+
+### 21.1 为什么搬进数据库
+
+配置文件里的 `principals` 有三个问题：改动要重启、明文躺在磁盘上、
+没法运行时增删。搬进 `api_key` 表之后，管理动作变成工具调用。
+
+**但存的是哈希，不是明文**：
+
+```sql
+hash    TEXT NOT NULL UNIQUE   -- sha256("neko-api-key\x00" + token)
+prefix  TEXT NOT NULL DEFAULT '' -- 哈希前 8 位，只用于列表辨认
+```
+
+整库泄露也拿不到可用凭据。代价是明文只显示一次，丢了只能 `key_rotate`。
+
+### 21.2 三级权限
+
+```
+entity   绑定的实体 → 能看哪个库（Router.View）
+scopes   工具组     → 能用哪几组（engine/script/persona/pipeline/host）
+tools    工具白名单 → 精确到单个工具
+admin    管理权     → 能不能动别的凭据
+```
+
+判定顺序（`ScopeMiddleware`）：
+
+```
+① Tools 白名单  非空时要求精确命中
+② admin         key_* 前缀的工具必须显式授予
+③ Scopes        组级过滤
+```
+
+**`tools` 与 `scopes` 同时生效**，不是二选一：组管粗粒度开关，白名单管
+「只给这几个」。只配 `tools` 不配 `scopes` 也能用——白名单已经足够严。
+
+**admin 单独一维**，不靠 scope 组合推导。「能管别人的凭据」和「能用某个工具」
+是两件事，混在一起迟早出事。
+
+### 21.3 连接头不再参与身份判定
+
+这是本次最要紧的行为变更。之前：
+
+```go
+// 头里的实体优先 → 调用方自己决定看哪个库
+if principal.Entity != "" {
+    out.Entity = principal.Entity     // ← 越权入口
+}
+```
+
+一把只读 key 只要改个 `X-Neko-Entity` 就能读到别人的实体。
+
+现在身份**只来自凭据**。实测：
+
+```
+key 绑 maomao + 伪造头 X-Neko-Entity: 角色:梦梦
+  查 角色:梦梦  → ❌ 不存在（可用列表里只有猫猫可见的那些）
+  查 角色:猫猫  → ✅ 猫猫
+```
+
+### 21.4 管理工具
+
+| 工具 | 作用 |
+|---|---|
+| `key_create` | 建凭据，返回**唯一一次**明文 |
+| `key_list` | 列出（只显示前缀） |
+| `key_update` | 改 entity / scopes / tools / admin / enabled |
+| `key_delete` | 删除 |
+| `key_rotate` | 换明文，权限不变，旧 key 立即失效 |
+
+两个保护：
+
+- **最后一把管理凭据不能删或降权**（`ensureAnotherAdmin`）。否则一次误操作
+  之后谁也管不了凭据，只能停机改数据库。
+- **引导走命令行**：`key_create` 需要 admin，库里一把凭据都没有时谁也拿不到，
+  所以第一把必须 `neko-mcp key add -name ... -admin`。
+
+### 21.5 命令行入口
+
+```bash
+neko-mcp key add -name 猫猫管理 -admin -entity maomao
+neko-mcp key list
+neko-mcp key disable -id key-xxx
+neko-mcp key delete -id key-xxx
+```
+
+与 MCP 的 `key_*` 工具是同一张表，区别只是入口：工具需要 admin，
+命令行需要能碰到数据库文件——后者在「一把凭据都没有」时是唯一的路。
+
+### 21.6 认证优先级
+
+```
+① 凭据库有记录  → 完全按库（配置文件里的 principals 不再参与）
+② 库里没记录    → 退回配置文件（老部署兼容）
+③ 都没有        → 不鉴权（本机/stdio）
+```
+
+启动日志会明说是哪条路：
+
+```
+astrbox: HTTP 按凭据库鉴权（Bearer）
+astrbox: HTTP 按 principals 表鉴权（3 把 key，Bearer）
+```
+
+### 21.7 实测
+
+```
+库里的 key        → 200
+配置文件里的旧 key → 401（库优先，配置不再生效）
+无凭据            → 401
+
+只读 key 白名单内的 fs_list     → 成功
+只读 key 白名单外的 fs_write    → 拒绝：不在这把凭据的工具白名单里
+只读 key 调 key_create          → 拒绝：不在这把凭据的工具白名单里
+```
