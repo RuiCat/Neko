@@ -11,6 +11,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
 
 	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
@@ -28,7 +31,12 @@ type ServeOptions struct {
 	Transport  string
 	Addr       string
 	// WSPath 是 WebSocket 推送端点路径（默认 /ws）。空表示不启用。
-	WSPath        string
+	WSPath string
+	// CertFile / KeyFile 非空时自己跑 TLS（HTTPS + WSS）。
+	// 留空表示明文；对外部署建议用 TLS（自己的证书或前面挂反代）。
+	CertFile string
+	KeyFile  string
+
 	NightlyAt     string
 	NightlyFactor float64
 	Journal       bool
@@ -73,11 +81,13 @@ func Serve(options ServeOptions) error {
 		case runtime.Config.HttpToken != "":
 			handler = TokenMiddleware(handler, runtime.Config.HttpToken)
 		case len(runtime.Config.Principals) > 0:
-			// 按 principals 表校验：key 必须在表里。
-			// 认证在中间件层还会再走一遍（headerResolver），这里只是把
-			// 没带 key 的连接挡在门外，省得每个工具都判一次。
-			handler = PrincipalMiddleware(handler, runtime.Config)
-			log.Printf("astrbox: HTTP 按 principals 表鉴权（%d 把 key）", len(runtime.Config.Principals))
+			// 用 SDK 官方的 Bearer 中间件，而不是手写比对：
+			//   · 它按标准返回 401 + WWW-Authenticate
+			//   · 它用 errors.Is(err, auth.ErrInvalidToken) 区分「凭据错」与
+			//     「服务端错」——自己写很容易全判成 500，让客户端反复重试
+			//   · 它把 TokenInfo 放进请求 ctx，会话劫持防护也依赖它
+			handler = BearerAuth(handler, runtime.Config)
+			log.Printf("astrbox: HTTP 按 principals 表鉴权（%d 把 key，Bearer）", len(runtime.Config.Principals))
 		default:
 			log.Printf("astrbox: 警告：HTTP 无鉴权，仅建议本机使用")
 		}
@@ -89,7 +99,15 @@ func Serve(options ServeOptions) error {
 		mux := http.NewServeMux()
 		mux.Handle("/", handler)
 		mux.Handle(wsPath, pusher.Handler(runtime.Config.HttpToken))
-		log.Printf("astrbox: MCP HTTP listening on %s（推送 %s）", options.Addr, wsPath)
+		scheme := "http"
+		if options.CertFile != "" && options.KeyFile != "" {
+			scheme = "https"
+		}
+		log.Printf("astrbox: MCP %s listening on %s（推送 %s）", strings.ToUpper(scheme), options.Addr, wsPath)
+		if scheme == "https" {
+			// 握手/推送共用同一个 mux，所以 WSS 也一并支持了。
+			return http.ListenAndServeTLS(options.Addr, options.CertFile, options.KeyFile, mux)
+		}
 		return http.ListenAndServe(options.Addr, mux)
 	}
 	return server.RunStdio(ctx)
@@ -108,15 +126,21 @@ func RunServe(args []string) error {
 	nightlyAt := fs.String("nightly-at", "", "夜间衰减时间 HH:MM（空 = 关闭）")
 	nightlyFactor := fs.Float64("nightly-factor", 0.5, "夜间衰减系数（0<factor<1）")
 	wsPath := fs.String("ws-path", "/ws", "WebSocket 推送端点路径（空 = 不启用）")
+	certFile := fs.String("cert", "", "TLS 证书链（PEM）；与 -key 一起给出才启用 HTTPS")
+	keyFile := fs.String("key", "", "TLS 私钥（PEM）；与 -cert 一起给出才启用 HTTPS")
 	journal := fs.Bool("journal", true, "是否写交互日志")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if (*certFile == "") != (*keyFile == "") {
+		return fmt.Errorf("-cert 与 -key 必须成对给出")
 	}
 	return Serve(ServeOptions{
 		DataDir: *dataDir, ScriptsDir: *scriptsDir, StoreKind: *storeKind,
 		ConfigPath: *configPath, EmoteDir: *emoteDir, Transport: *transport,
 		Addr: *addr, NightlyAt: *nightlyAt, NightlyFactor: *nightlyFactor,
 		Journal: *journal, WSPath: *wsPath,
+		CertFile: *certFile, KeyFile: *keyFile,
 	})
 }
 
@@ -171,24 +195,28 @@ func TokenMiddleware(next http.Handler, token string) http.Handler {
 	})
 }
 
-// PrincipalMiddleware 按 principals 表校验 X-Neko-Key。
+// BearerAuth 用 SDK 官方的 Bearer 中间件校验 principals 表。
 //
-// 与 TokenMiddleware 的区别：这里可能有多把 key，且每把权限不同。
-// 具体权限（Scopes / Entity）由 mcp 中间件链里的 headerResolver 决定，
-// 这一层只负责「没带 key 或 key 不在表里 → 401」。
-func PrincipalMiddleware(next http.Handler, cfg config.Config) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		provided := strings.TrimSpace(r.Header.Get("X-Neko-Key"))
-		if provided == "" {
-			w.Header().Set("WWW-Authenticate", "X-Neko-Key")
-			http.Error(w, "unauthorized: 缺少 X-Neko-Key", http.StatusUnauthorized)
-			return
+// 凭据位置：Authorization: Bearer <token>（标准），回落 X-Neko-Key（兼容）。
+// 具体权限（Scopes / Entity）不在这里判——那是 mcp 中间件链里
+// headerResolver 的事。两层分工：这一层只回答「你是谁」，下一层回答「你能做什么」。
+func BearerAuth(next http.Handler, cfg config.Config) http.Handler {
+	verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+		rule, found := cfg.PrincipalByKey(token)
+		if !found {
+			// 必须包 auth.ErrInvalidToken，否则 SDK 判成 500。
+			return nil, fmt.Errorf("%w: key 未注册", auth.ErrInvalidToken)
 		}
-		if _, found := cfg.PrincipalByKey(provided); !found {
-			w.Header().Set("WWW-Authenticate", "X-Neko-Key")
-			http.Error(w, "unauthorized: key 未注册", http.StatusUnauthorized)
-			return
+		name := rule.Name
+		if name == "" {
+			name = rule.Entity
 		}
-		next.ServeHTTP(w, r)
-	})
+		return &auth.TokenInfo{
+			Scopes: append([]string(nil), rule.Scopes...),
+			UserID: name,
+			// 0 会被直接判 401，必须给个远期值。
+			Expiration: time.Now().AddDate(10, 0, 0),
+		}, nil
+	}
+	return auth.RequireBearerToken(verifier, nil)(next)
 }

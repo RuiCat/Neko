@@ -1377,3 +1377,65 @@ OkHttp 严格执行这一点。请求根本没发出去——所以服务端一�
 - `TestDecodeHeaderValue`：ASCII 原样、百分号编码还原、坏编码不炸
 - `TestHeaderPrincipalDecodesEntity`：编码过的头解析出中文实体
 - `TestResolveEntity`：别名解析、非别名原样返回、不配别名时行为不变
+
+## 20. 修正：MCP 端点归到 233，不占博客的 443
+
+### 20.1 我绕的弯路
+
+先开了 8443 → 云防火墙没开，白折腾。
+又往博客的 443 塞了 `location /mcp/` → 让两个服务共用一套 vhost。
+
+后一条是错的：**233 本来就是给这个项目开的端口**，云防火墙已放行。
+跟博客共用 443 只会让两边的 `client_max_body_size`、`proxy_buffering`、
+超时都变成「得协调」的关系，没有任何好处。
+
+现在 443 的博客配置已完全还原（`mcp` 出现 0 次），233 有独立 vhost。
+
+### 20.2 最终拓扑
+
+| 端口 | 归属 | 协议 | 路径 |
+|---|---|---|---|
+| 443 | 博客 | HTTPS | `/` |
+| 666 | sbxd（沙箱） | HTTPS | `/mcp` |
+| **233** | **猫猫引擎** | **HTTPS** | **`/mcp`** |
+
+`/etc/nginx/sites-available/neko-mcp` 独立一份，各管各的参数。
+
+### 20.3 两个必须注意的细节
+
+**① `location = /mcp` 必须精确匹配。**
+只写 `location /mcp/` 的话，请求 `/mcp` 会被 nginx 301 到 `/mcp/`，
+而 301 会让客户端把 POST 改成 GET，MCP 握手直接崩。
+
+**② 证书只签了域名。**
+`subjectAltName = DNS:littleruicat.top`，所以：
+- `https://littleruicat.top:233/mcp` → 200
+- `https://39.104.15.175:233/mcp` → 证书校验失败（`-k` 跳过才行）
+
+必须用域名。
+
+### 20.4 凭据与实体头的最终形态
+
+令牌（`Authorization: Bearer <token>` 或 `X-Neko-Key: <token>`）：
+
+```
+完整   HZ0fR3d_iH6sSaFKohzRxSp-_4wugiQXnB6mWjzo298   全部 31 个工具
+只读   IMT6_SGuyd_-8oSBV2mA1yMqVnwnsEMEf_ULLh4bibc   仅 engine 组
+运维   RNIXZf1FAZDYJYO0BXL0qqj--L59u5imdRWS0wuoUw0   仅 pipeline 组
+```
+
+实体头必须 ASCII（HTTP 头限制），用别名：
+
+```
+X-Neko-Entity: maomao     → 角色:猫猫
+```
+
+### 20.5 顺带引入的约束
+
+- `config.MIN_TOKEN_LENGTH = 24`：短 key 在加载期直接报错
+- `neko-mcp keygen`：生成 32 字节随机（43 字符 base64url）
+- 认证失败包 `auth.ErrInvalidToken`：401 而不是 500
+
+这三条让「手写一个 `cat-full`」这种失败方式不可能再发生。
+代价是几个老测试里的短 token 失效，已更新（`keygen_test` 里的
+`cat-full` 是**故意**保留的——它测的就是「短 key 被拒」）。

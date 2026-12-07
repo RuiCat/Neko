@@ -214,6 +214,9 @@ func (c Config) Validate() error {
 	if err := c.ValidatePrincipals(); err != nil {
 		return err
 	}
+	if err := c.CheckTokenStrength(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -288,6 +291,14 @@ func (c Config) NormalizePath(path string) string {
 	return path
 }
 
+// MIN_TOKEN_LENGTH 是凭据的最短长度。
+//
+// 24 不是随便定的：短 token 在离线爆破面前基本等于没有（8 位小写 + 数字
+// 只有 2.8 万亿量级，一张卡几小时）。配到 24 位随机 base64url 之后，
+// 爆破成本远超任何现实动机——换句话说，这时安全边界才是「不知道 token」，
+// 而不是「猜不出来」。
+const MIN_TOKEN_LENGTH = 24
+
 // PrincipalRule 是一条 key → 权限的映射。
 type PrincipalRule struct {
 	// Key 是调用方在 X-Neko-Key 头里带的凭据。
@@ -311,6 +322,22 @@ func (c Config) ResolveEntity(name string) string {
 		return target
 	}
 	return name
+}
+
+// CheckTokenStrength 校验单 token 模式的 http_token 强度。
+//
+// 单 token 是旧配置面，一样要求足够长：它和 principals 里的 key 是同一个
+// 东西，凭什么一个能弱一个不能。
+func (c Config) CheckTokenStrength() error {
+	token := strings.TrimSpace(c.HttpToken)
+	if token == "" {
+		return nil
+	}
+	if len(token) < MIN_TOKEN_LENGTH {
+		return fmt.Errorf("http_token 只有 %d 字符，至少 %d 位；用 `neko-mcp keygen` 生成",
+			len(token), MIN_TOKEN_LENGTH)
+	}
+	return nil
 }
 
 // HasAuth 报告是否配置了任何凭据（单 token 或 principals 表）。
@@ -344,6 +371,11 @@ func (c Config) ValidatePrincipals() error {
 			return fmt.Errorf("principals[%d]: key 与 %q 重复", index, previous)
 		}
 		seen[key] = key
+		if len(key) < MIN_TOKEN_LENGTH {
+			return fmt.Errorf("principals[%d] (%s): key 只有 %d 字符，至少 %d 位。"+
+				"用 `neko-mcp keygen` 生成，别手写——短 token 等于没有",
+				index, rule.Name, len(key), MIN_TOKEN_LENGTH)
+		}
 		for _, scope := range rule.Scopes {
 			if strings.TrimSpace(scope) == "" {
 				return fmt.Errorf("principals[%d]: scopes 里有空值", index)

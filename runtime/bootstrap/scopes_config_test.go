@@ -15,8 +15,8 @@ func TestResolverUsesPrincipals(t *testing.T) {
 	cfg := config.Default()
 	cfg.HttpToken = ""
 	cfg.Principals = []config.PrincipalRule{
-		{Key: "panel", Name: "面板", Scopes: []string{"engine"}},
-		{Key: "dsh", Name: "DSH", Entity: "猫猫"},
+		{Key: "panel-0123456789abcdefghij", Name: "面板", Scopes: []string{"engine"}},
+		{Key: "dsh-0123456789abcdefghijkl", Name: "DSH", Entity: "猫猫"},
 	}
 	if err := config.Set(cfg); err != nil {
 		t.Fatalf("config.Set: %v", err)
@@ -25,7 +25,7 @@ func TestResolverUsesPrincipals(t *testing.T) {
 
 	resolver := headerResolver()
 	header := http.Header{}
-	header.Set(nekomcp.HeaderKey, "panel")
+	header.Set(nekomcp.HeaderKey, "panel-0123456789abcdefghij")
 	principal, err := resolver.Resolve(context.Background(), header)
 	if err != nil {
 		t.Fatalf("panel 应通过: %v", err)
@@ -43,7 +43,7 @@ func TestResolverUsesPrincipals(t *testing.T) {
 // 这条最要紧：如果未注册 key 放行，漏配一把变成万能钥匙。
 func TestResolverRejectsUnknownKey(t *testing.T) {
 	cfg := config.Default()
-	cfg.Principals = []config.PrincipalRule{{Key: "known", Name: "已知"}}
+	cfg.Principals = []config.PrincipalRule{{Key: "known-0123456789abcdefghij", Name: "已知"}}
 	if err := config.Set(cfg); err != nil {
 		t.Fatalf("config.Set: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestResolverRejectsUnknownKey(t *testing.T) {
 // TestResolverFallsBackWithoutPrincipals 固定未配 principals 时的历史行为。
 func TestResolverFallsBackWithoutPrincipals(t *testing.T) {
 	cfg := config.Default()
-	cfg.HttpToken = "single-token"
+	cfg.HttpToken = "single-token-0123456789abcdefghij"
 	cfg.Principals = nil
 	if err := config.Set(cfg); err != nil {
 		t.Fatalf("config.Set: %v", err)
@@ -67,7 +67,7 @@ func TestResolverFallsBackWithoutPrincipals(t *testing.T) {
 	t.Cleanup(func() { _ = config.Set(config.Default()) })
 
 	header := http.Header{}
-	header.Set(nekomcp.HeaderKey, "single-token")
+	header.Set(nekomcp.HeaderKey, "single-token-0123456789abcdefghij")
 	if _, err := headerResolver().Resolve(context.Background(), header); err != nil {
 		t.Fatalf("单 token 模式应通过: %v", err)
 	}
