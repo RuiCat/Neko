@@ -34,10 +34,10 @@ func newScriptFileRegistry(t *testing.T) (*Registry, string, string) {
 
 func TestReadAndListScript(t *testing.T) {
 	reg, _, _ := newScriptFileRegistry(t)
-	if result := reg.Apply("base", baseScript, false); !result.OK {
+	if result := reg.ApplyGlobal("base", baseScript, false); !result.OK {
 		t.Fatalf("apply: %+v", result.Errors)
 	}
-	view, err := reg.ReadScript("base")
+	view, err := reg.ReadScript("", "base")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestReadAndListScript(t *testing.T) {
 	if len(items) != 1 || items[0].Name != "base" || items[0].Templates != 1 {
 		t.Fatalf("items = %+v", items)
 	}
-	if _, err := reg.ReadScript("../escape"); err == nil {
+	if _, err := reg.ReadScript("", "../escape"); err == nil {
 		t.Fatal("path traversal was accepted")
 	}
 }
@@ -65,64 +65,64 @@ func TestReadRejectsSymlink(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(scriptsDir, "evil.neko")); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
-	if _, err := reg.ReadScript("evil"); err == nil {
+	if _, err := reg.ReadScript("", "evil"); err == nil {
 		t.Fatal("symlink was accepted")
 	}
 }
 
 func TestValidateDoesNotMutate(t *testing.T) {
 	reg, _, _ := newScriptFileRegistry(t)
-	if result := reg.Apply("base", baseScript, false); !result.OK {
+	if result := reg.ApplyGlobal("base", baseScript, false); !result.OK {
 		t.Fatalf("apply: %+v", result.Errors)
 	}
 	before := len(reg.engine.Rules())
-	validated := reg.ValidateScript("preview", strings.Replace(baseScript, "75", "80", 1))
+	validated := reg.ValidateScript("", "preview", strings.Replace(baseScript, "75", "80", 1))
 	if !validated.OK {
 		t.Fatalf("validate: %+v", validated.Errors)
 	}
 	if len(reg.engine.Rules()) != before {
 		t.Fatal("validate registered rules")
 	}
-	if _, err := reg.ReadScript("preview"); err == nil {
+	if _, err := reg.ReadScript("", "preview"); err == nil {
 		t.Fatal("validate wrote a source file")
 	}
 }
 
 func TestWriteScriptCAS(t *testing.T) {
 	reg, _, _ := newScriptFileRegistry(t)
-	if result := reg.Apply("base", baseScript, false); !result.OK {
+	if result := reg.ApplyGlobal("base", baseScript, false); !result.OK {
 		t.Fatalf("apply: %+v", result.Errors)
 	}
 	oldHash := reg.Get("base").Hash
 	changed := strings.Replace(baseScript, "75", "80", 1)
 
-	if result := reg.WriteScript("base", changed, ""); result.OK {
+	if result := reg.WriteScript("", "base", changed, ""); result.OK {
 		t.Fatal("write without hash succeeded")
 	}
-	if result := reg.WriteScript("base", changed, "wrong"); result.OK {
+	if result := reg.WriteScript("", "base", changed, "wrong"); result.OK {
 		t.Fatal("write with wrong hash succeeded")
 	}
-	if result := reg.WriteScript("base", changed, oldHash); !result.OK {
+	if result := reg.WriteScript("", "base", changed, oldHash); !result.OK {
 		t.Fatalf("write: %+v", result.Errors)
 	}
-	view, err := reg.ReadScript("base")
+	view, err := reg.ReadScript("", "base")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if view.Source != changed || view.Hash != textHash(changed) {
 		t.Fatalf("source/hash not updated: %q %q", view.Source, view.Hash)
 	}
-	if result := reg.WriteScript("base", changed, oldHash); result.OK {
+	if result := reg.WriteScript("", "base", changed, oldHash); result.OK {
 		t.Fatal("stale hash was accepted after a successful write")
 	}
-	if result := reg.WriteScript("fresh", baseScript, ""); !result.OK {
+	if result := reg.WriteScript("", "fresh", baseScript, ""); !result.OK {
 		t.Fatalf("new script write: %+v", result.Errors)
 	}
 }
 
 func TestWriteScriptInvalidName(t *testing.T) {
 	reg, _, _ := newScriptFileRegistry(t)
-	result := reg.WriteScript("../bad", baseScript, "")
+	result := reg.WriteScript("", "../bad", baseScript, "")
 	if result.OK {
 		t.Fatal("invalid name was accepted")
 	}
@@ -141,7 +141,7 @@ func TestWriteScriptRejectsEscapingName(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"../target", "..", "a/../../target"} {
-		if result := reg.WriteScript(name, baseScript, ""); result.OK {
+		if result := reg.WriteScript("", name, baseScript, ""); result.OK {
 			t.Fatalf("越界名字 %q 不该写入成功", name)
 		}
 	}

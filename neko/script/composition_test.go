@@ -28,7 +28,7 @@ func newCompositionRegistry(t *testing.T) (*Registry, RegistryStore) {
 
 func applyText(t *testing.T, reg *Registry, name, text string) *ApplyResult {
 	t.Helper()
-	return reg.Apply(name, text, false)
+	return reg.ApplyGlobal(name, text, false)
 }
 
 func TestApplyComposedTemplate(t *testing.T) {
@@ -141,7 +141,7 @@ func TestReapplyCannotDropDependentParent(t *testing.T) {
 	if result := applyText(t, reg, "child", `@实体 子 [父A] { "额外": true }`); !result.OK {
 		t.Fatalf("child: %+v", result.Errors)
 	}
-	result := reg.Apply("p_a", `@定义 无关 { "值": 2 }`, true)
+	result := reg.ApplyGlobal("p_a", `@定义 无关 { "值": 2 }`, true)
 	if result.OK {
 		t.Fatal("expected re-apply to refuse dropping a parent in use")
 	}
@@ -158,17 +158,17 @@ func TestRemoveRefusesDependentTemplate(t *testing.T) {
 	if result := applyText(t, reg, "child", `@实体 子 [父A] { "额外": true }`); !result.OK {
 		t.Fatalf("child: %+v", result.Errors)
 	}
-	result := reg.Remove("p_a")
+	result := reg.Remove("", "p_a")
 	if result.OK {
 		t.Fatal("expected dependent remove to fail")
 	}
 	if !store.HasTemplate("父A") {
 		t.Fatal("parent template was removed despite dependency")
 	}
-	if result := reg.Remove("child"); !result.OK {
+	if result := reg.Remove("", "child"); !result.OK {
 		t.Fatalf("child remove: %+v", result.Errors)
 	}
-	if result := reg.Remove("p_a"); !result.OK {
+	if result := reg.Remove("", "p_a"); !result.OK {
 		t.Fatalf("parent remove after child: %+v", result.Errors)
 	}
 }
@@ -181,7 +181,7 @@ func TestRemoveRefusesImplicitChainDependency(t *testing.T) {
 	if result := applyText(t, reg, "child", `@定义 角色基础:猫猫 { "额外": true }`); !result.OK {
 		t.Fatalf("child: %+v", result.Errors)
 	}
-	if result := reg.Remove("base"); result.OK {
+	if result := reg.Remove("", "base"); result.OK {
 		t.Fatal("expected implicit chain dependency to block remove")
 	}
 }

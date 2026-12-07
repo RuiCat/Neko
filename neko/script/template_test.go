@@ -28,7 +28,7 @@ func TestTemplatePersistence(t *testing.T) {
 @规则[$[测试类型]] {
   动作: 值 = 2
 }`
-	result := reg.Apply("tpl_script", script, false)
+	result := reg.ApplyGlobal("tpl_script", script, false)
 	if !result.OK {
 		t.Fatalf("apply failed: %+v", result.Errors)
 	}
@@ -50,7 +50,7 @@ func TestTemplatePersistence(t *testing.T) {
 		t.Fatal("replay rewrote the template file")
 	}
 
-	reg.Remove("tpl_script")
+	reg.Remove("", "tpl_script")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("template file still exists after remove: %v", err)
 	}

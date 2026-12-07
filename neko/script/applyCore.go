@@ -25,7 +25,7 @@ func newApplyResult(name string) *ApplyResult {
 }
 
 // prepareScript parses and compiles text without touching state.
-func (r *Registry) prepareScript(name, text string) *preparedScript {
+func (r *Registry) prepareScript(key, owner, name, text string) *preparedScript {
 	prepared := &preparedScript{Hash: textHash(text)}
 	ast := neko.Parse(text)
 	for _, err := range ast.Errors {
@@ -44,14 +44,20 @@ func (r *Registry) prepareScript(name, text string) *preparedScript {
 		prepared.Errors = append(prepared.Errors, errs...)
 		return prepared
 	}
+	// 归属相关的检查放在编译成功之后：编译错误本身更基础，先让作者把语法
+	// 和模板引用修好，再来讨论隔离问题，报错顺序才对得上思路。
+	if errs := r.checkOwnership(key, owner, compiled); len(errs) > 0 {
+		prepared.Errors = append(prepared.Errors, errs...)
+		return prepared
+	}
 	prepared.Compiled = compiled
 	return prepared
 }
 
 // commitLocked registers a prepared script. The caller must hold r.mu.
-func (r *Registry) commitLocked(result *ApplyResult, name, text, newHash string, prepared *preparedScript, persist bool) {
-	old := r.entries[name]
-	if conflicts := r.applyRemovalConflicts(name, prepared.Compiled); len(conflicts) > 0 {
+func (r *Registry) commitLocked(result *ApplyResult, opts ApplyOptions, key, newHash string, prepared *preparedScript, persist bool) {
+	old := r.entries[key]
+	if conflicts := r.applyRemovalConflicts(key, prepared.Compiled); len(conflicts) > 0 {
 		result.OK = false
 		for _, message := range conflicts {
 			result.Errors = append(result.Errors, ApplyError{
@@ -62,7 +68,7 @@ func (r *Registry) commitLocked(result *ApplyResult, name, text, newHash string,
 		return
 	}
 	if old != nil {
-		delete(r.entries, name)
+		delete(r.entries, key)
 		r.releaseLocked(old, result, persist)
 		if r.sink != nil {
 			r.sink.UnregisterFuncs(old.Funcs)
@@ -70,7 +76,8 @@ func (r *Registry) commitLocked(result *ApplyResult, name, text, newHash string,
 		}
 	}
 	newEntry := &Entry{
-		Hash: newHash, Templates: map[string]int{}, Rules: map[string]int{},
+		Owner: opts.Owner,
+		Hash:  newHash, Templates: map[string]int{}, Rules: map[string]int{},
 		Funcs: []string{}, Events: []string{},
 		FuncDefs: toFuncRecords(prepared.Compiled.Funcs), EventDefs: prepared.Compiled.Events,
 	}
@@ -96,6 +103,8 @@ func (r *Registry) commitLocked(result *ApplyResult, name, text, newHash string,
 		r.engine.InvalidateBounds()
 	}
 	for _, rule := range prepared.Compiled.Rules {
+		// 归属在提交这一刻写进规则本体：引擎只看规则，不再回头问注册表。
+		rule.Owner = opts.Owner
 		r.engine.AddRule(rule)
 		newEntry.Rules[rule.ID] = 1
 		result.Applied.Rules = append(result.Applied.Rules, rule.ID)
@@ -109,9 +118,9 @@ func (r *Registry) commitLocked(result *ApplyResult, name, text, newHash string,
 	sort.Strings(newEntry.Funcs)
 	sort.Strings(newEntry.Events)
 	if old == nil {
-		r.order = append(r.order, name)
+		r.order = append(r.order, key)
 	}
-	r.entries[name] = newEntry
+	r.entries[key] = newEntry
 	if r.sink != nil {
 		r.sink.RegisterFuncs(prepared.Compiled.Funcs)
 		r.sink.RegisterEvents(prepared.Compiled.Events)
@@ -122,7 +131,7 @@ func (r *Registry) commitLocked(result *ApplyResult, name, text, newHash string,
 			result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: "保存注册表失败: " + err.Error()})
 			result.OK = false
 		}
-		if err := r.writeSourceLocked(name, text); err != nil {
+		if err := r.writeSourceLocked(opts.Owner, opts.Name, opts.Text); err != nil {
 			result.Warnings = append(result.Warnings, ApplyError{Severity: "warning", Message: "源文件写入失败: " + err.Error()})
 		}
 	}

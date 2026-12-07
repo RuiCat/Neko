@@ -23,7 +23,10 @@ type ScriptView struct {
 
 // ScriptInfo is one row of the script inventory.
 type ScriptInfo struct {
-	Name      string `json:"name"`
+	// Name 是注册表键：全局脚本是裸名，实体脚本是 `实体/名`。
+	Name string `json:"name"`
+	// Owner 是归属：空表示全局。
+	Owner     string `json:"owner,omitempty"`
 	Path      string `json:"path"`
 	Hash      string `json:"hash"`
 	Rules     int    `json:"rules"`
@@ -44,26 +47,27 @@ type ValidateResult struct {
 }
 
 // ReadScript returns one script source without mutating the registry.
-func (r *Registry) ReadScript(name string) (ScriptView, error) {
-	path, err := r.safeSourcePath(name)
+func (r *Registry) ReadScript(owner, name string) (ScriptView, error) {
+	path, err := r.safeSourcePath(owner, name)
 	if err != nil {
 		return ScriptView{}, err
 	}
 	// 虚拟树没有符号链接，历史上那段 symlink 拒绝逻辑随之删除；
 	// 越界防护在 safeSourcePath 里由 vfs 的 ErrInvalidPath 承担。
-	info, err := r.scriptsFS.Stat(path)
+	readFS, _ := r.sourceFSFor(owner)
+	info, err := readFS.Stat(path)
 	if err != nil {
 		return ScriptView{}, fmt.Errorf("读取脚本 '%s' 失败: %w", name, err)
 	}
 	if info.Size > MAX_SCRIPT_BYTES {
 		return ScriptView{}, fmt.Errorf("脚本 '%s' 超过 %d 字节上限", name, MAX_SCRIPT_BYTES)
 	}
-	raw, err := r.scriptsFS.ReadFile(path)
+	raw, err := readFS.ReadFile(path)
 	if err != nil {
 		return ScriptView{}, fmt.Errorf("读取脚本 '%s' 失败: %w", name, err)
 	}
 	r.mu.Lock()
-	entry := r.entries[name]
+	entry := r.entries[qualifyKey(owner, name)]
 	r.mu.Unlock()
 	view := ScriptView{
 		Name: name, Source: string(raw), ActualHash: textHash(string(raw)),
@@ -88,7 +92,8 @@ func (r *Registry) ListScripts() []ScriptInfo {
 	out := make([]ScriptInfo, 0, len(names))
 	for _, name := range names {
 		entry := r.entries[name]
-		info := ScriptInfo{Name: name, Path: trimScope(r.scriptsDir, r.sourcePath(name))}
+		owner, bare := splitKey(name)
+		info := ScriptInfo{Name: name, Owner: owner, Path: trimScope(r.scriptsDir, r.sourcePath(owner, bare))}
 		if entry != nil {
 			info.Hash = entry.Hash
 			info.Rules = len(entry.Rules)
@@ -102,7 +107,7 @@ func (r *Registry) ListScripts() []ScriptInfo {
 }
 
 // ValidateScript parses and compiles text without registering it.
-func (r *Registry) ValidateScript(name, text string) *ValidateResult {
+func (r *Registry) ValidateScript(owner, name, text string) *ValidateResult {
 	result := &ValidateResult{OK: true, Errors: []ApplyError{}, Warnings: []ApplyError{}}
 	if name != "" {
 		if message := validateName(name); message != "" {
@@ -111,7 +116,7 @@ func (r *Registry) ValidateScript(name, text string) *ValidateResult {
 			return result
 		}
 	}
-	prepared := r.prepareScript(name, text)
+	prepared := r.prepareScript(qualifyKey(owner, name), owner, name, text)
 	result.Warnings = append(result.Warnings, prepared.Warnings...)
 	if len(prepared.Errors) > 0 {
 		result.OK = false
@@ -139,8 +144,10 @@ func (r *Registry) ValidateScript(name, text string) *ValidateResult {
 
 // WriteScript applies text only when expectedHash matches the registered hash.
 // It is the transactional script-file entry point used by MCP clients.
-func (r *Registry) WriteScript(name, text, expectedHash string) (result *ApplyResult) {
-	result = newApplyResult(name)
+func (r *Registry) WriteScript(owner, name, text, expectedHash string) (result *ApplyResult) {
+	owner = strings.TrimSpace(owner)
+	result = newApplyResult(qualifyKey(owner, name))
+	result.Owner = owner
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result.OK = false
@@ -153,17 +160,17 @@ func (r *Registry) WriteScript(name, text, expectedHash string) (result *ApplyRe
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Block: "安全校验", Message: message})
 		return result
 	}
-	if path, err := r.safeSourcePath(name); err != nil {
+	if path, err := r.safeSourcePath(owner, name); err != nil {
 		result.OK = false
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: err.Error()})
 		return result
-	} else if info, statErr := r.scriptsFS.Stat(path); statErr == nil && info.Mode == vfs.ModeDir {
+	} else if info, statErr := r.safeStat(owner, path); statErr == nil && info.Mode == vfs.ModeDir {
 		result.OK = false
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: "拒绝写入符号链接脚本: " + name})
 		return result
 	}
 	newHash := textHash(text)
-	prepared := r.prepareScript(name, text)
+	prepared := r.prepareScript(qualifyKey(owner, name), owner, name, text)
 	result.Warnings = append(result.Warnings, prepared.Warnings...)
 	if len(prepared.Errors) > 0 {
 		result.OK = false
@@ -172,7 +179,8 @@ func (r *Registry) WriteScript(name, text, expectedHash string) (result *ApplyRe
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	old := r.entries[name]
+	key := qualifyKey(owner, name)
+	old := r.entries[key]
 	switch {
 	case old == nil && expectedHash != "":
 		result.OK = false
@@ -192,7 +200,7 @@ func (r *Registry) WriteScript(name, text, expectedHash string) (result *ApplyRe
 		result.Noop = true
 		return result
 	}
-	r.commitLocked(result, name, text, newHash, prepared, true)
+	r.commitLocked(result, ApplyOptions{Owner: owner, Name: name, Text: text}, key, newHash, prepared, true)
 	return result
 }
 
@@ -202,15 +210,21 @@ func (r *Registry) WriteScript(name, text, expectedHash string) (result *ApplyRe
 // inside the scripts root. In a virtual tree there is no "outside": '..' is
 // rejected by the file-system implementation itself, so the only thing left to
 // check is that the resolved path still starts with the scripts directory.
-func (r *Registry) safeSourcePath(name string) (string, error) {
-	if r.scriptsDir == "" {
-		return "", fmt.Errorf("未配置脚本目录")
-	}
+func (r *Registry) safeSourcePath(owner, name string) (string, error) {
 	if message := validateName(name); message != "" {
 		return "", fmt.Errorf("%s", message)
 	}
-	path := r.sourcePath(name)
-	if !scopeContains(r.scriptsDir, path) {
+	if message := validateOwner(owner); message != "" {
+		return "", fmt.Errorf("%s", message)
+	}
+	// 越界检查要对**这个归属自己的根**做。实体脚本住在
+	// entities/<id>/scripts/ 下，拿全局的 scriptsDir 比一定会误判成越界。
+	_, dir := r.sourceFSFor(owner)
+	if dir == "" {
+		return "", fmt.Errorf("未配置脚本目录")
+	}
+	path := r.sourcePath(owner, name)
+	if !scopeContains(dir, path) {
 		return "", fmt.Errorf("脚本路径越界: %s", name)
 	}
 	return path, nil

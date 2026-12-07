@@ -17,6 +17,12 @@ type Rule struct {
 	Source   string   `json:"source,omitempty"`
 	Enabled  bool     `json:"enabled"`
 	Subjects []string `json:"subjects,omitempty"`
+	// Owner 是规则的属主实体 id；空表示全局规则。
+	//
+	// 全局规则对所有实体生效，实体规则只对属主生效——这是「角色脚本不污染
+	// 全局」的执行侧保证。注意它只限制**触发主体**，不限制效果：规则可以
+	// 去改共享的世界实体（苹果、场景），因为世界是大家的。
+	Owner    string   `json:"owner,omitempty"`
 	Branches []Branch `json:"branches"`
 }
 

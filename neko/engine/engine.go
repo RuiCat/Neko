@@ -202,7 +202,9 @@ func ruleSignature(rule Rule) string {
 		encoded, _ := json.Marshal(branch.Then)
 		thenParts = append(thenParts, string(encoded))
 	}
-	return fmt.Sprintf("%s|%d|%s|%s", rule.Match, rule.Priority, when, strings.Join(thenParts, ","))
+	// Owner 必须进签名：属主不同的两条规则内容再像也是两条，不能合并，
+	// 否则猫猫和梦梦写出一模一样的规则时只会剩下一条。
+	return fmt.Sprintf("%s|%s|%d|%s|%s", rule.Owner, rule.Match, rule.Priority, when, strings.Join(thenParts, ","))
 }
 
 // Tick executes one tick. scope selects the triggering entities; an empty or
@@ -276,6 +278,7 @@ func (m *StateMachine) Tick(scope string) TickResult {
 		if scopeSelector != nil {
 			entities = filterEntities(m.store, *scopeSelector, entities)
 		}
+		entities = ownedOnly(entities, rule.Owner)
 		if len(entities) == 0 {
 			continue
 		}
@@ -342,6 +345,10 @@ func (m *StateMachine) runSubjectRule(rule Rule, scopeSelector *entity.Selector,
 		if scopeSelector != nil && index == 0 {
 			entities = filterEntities(m.store, *scopeSelector, entities)
 		}
+		if index == 0 {
+			// 母主体决定规则为谁服务：实体规则只认属主。
+			entities = ownedOnly(entities, rule.Owner)
+		}
 		if len(entities) == 0 {
 			return false
 		}
@@ -385,6 +392,24 @@ func (m *StateMachine) runSubjectRule(rule Rule, scopeSelector *entity.Selector,
 	}
 	walk(0, nil)
 	return true
+}
+
+// ownedOnly 把实体列表限制到规则属主；owner 为空表示全局规则，不做限制。
+//
+// 这是「角色脚本只作用于自己」的执行侧保证：实体脚本里的规则即使把 match
+// 写成通配（甚至绕过编译期检查手动改了规则表），也只会落在属主身上。
+// 它限制的是**触发主体**，不是效果——规则照样可以去改共享的世界实体。
+func ownedOnly(entities []*entity.Entity, owner string) []*entity.Entity {
+	if owner == "" {
+		return entities
+	}
+	out := make([]*entity.Entity, 0, 1)
+	for _, ent := range entities {
+		if ent.ID == owner {
+			out = append(out, ent)
+		}
+	}
+	return out
 }
 
 func filterEntities(store entity.Store, selector entity.Selector, entities []*entity.Entity) []*entity.Entity {

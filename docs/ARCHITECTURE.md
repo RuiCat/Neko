@@ -46,7 +46,7 @@ mcp、embedding、ws 是横向层，不被业务模块依赖
 | `neko/function` | `@函数` 解释执行：变量、分支、循环、列表/字符串操作、实体路径读写、函数互调 | 不做事件分发 |
 | `neko/events` | 从模板注解构建 schema，字段变化触发 `@事件`，按条件调 `@函数` | 不定义规则语义 |
 | `neko/diagnostics` | 有界诊断环形存储：去重、严重级、按实体/脚本作用域查询 | 不持有实体/规则、不主动扫描 |
-| `neko/script` | 脚本 hash、增量应用、引用计数、源文件落盘、重启重放 | 不定义规则语义 |
+| `neko/script` | 脚本 hash、增量应用、引用计数、源文件落盘、重启重放；**全局/实体两层归属与隔离**（见 [script-scope.md](script-scope.md)） | 不定义规则语义 |
 | `store/sqlite` | 双库（`world.db` + 每实体一库）、域子表、凭据表、原子写 | 不做库路由 |
 | `store/router` | `View(entity)`：这次调用能看见哪个库（两库合并去重） | 不做认证 |
 | `persona` | 记忆与人格：gate / memory / learn / blackboard / compensation | 不碰文件系统 |
@@ -78,7 +78,9 @@ mcp、embedding、ws 是横向层，不被业务模块依赖
 data/
 ├── world.db                 全局库（世界、共享实体、凭据表 api_key）
 ├── entities/
-│   └── 角色_x003a_猫猫.db    每个实体一个库（冒号等字符转义成 _x003a_）
+│   ├── 角色_x003a_猫猫.db    每个实体一个库（冒号等字符转义成 _x003a_）
+│   └── 角色_x003a_猫猫/      这个实体的私有目录
+│       └── scripts/          实体脚本（与 .db 并列，不进版本库）
 ├── world.files/             vfs 内容（脚本、shared/、workspaces/、logs/）
 ├── journal/                 轮次记录
 └── archives/                实体快照

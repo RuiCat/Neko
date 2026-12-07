@@ -35,16 +35,18 @@ func (r *Registry) ScanConsistency() int {
 	count := 0
 	for _, item := range entries {
 		known[item.name] = true
-		path := r.sourcePath(item.name)
+		owner, bare := splitKey(item.name)
+		readFS, _ := r.sourceFSFor(owner)
+		path := r.sourcePath(owner, bare)
 		// 虚拟树没有符号链接，「源是 symlink」这条检查已无意义；
 		// 只剩「文件在不在、内容 hash 对不对」两件事。
-		if _, err := r.scriptsFS.Stat(path); err != nil {
+		if _, err := readFS.Stat(path); err != nil {
 			r.addConsistency("script.source.missing", diagnostics.SEVERITY_ERROR, item.name,
 				"scripts.json 有条目但源文件缺失", "恢复源文件或重新 apply")
 			count++
 			continue
 		}
-		raw, err := r.scriptsFS.ReadFile(path)
+		raw, err := readFS.ReadFile(path)
 		if err != nil {
 			r.addConsistency("script.source.unreadable", diagnostics.SEVERITY_ERROR, item.name,
 				"脚本源不可读: "+err.Error(), "检查文件权限")
@@ -79,13 +81,15 @@ func (r *Registry) CheckScript(name string) {
 	if entry == nil {
 		return
 	}
-	path := r.sourcePath(name)
-	if _, err := r.scriptsFS.Stat(path); err != nil {
+	owner, bare := splitKey(name)
+	readFS, _ := r.sourceFSFor(owner)
+	path := r.sourcePath(owner, bare)
+	if _, err := readFS.Stat(path); err != nil {
 		r.addConsistency("script.source.missing", diagnostics.SEVERITY_ERROR, name,
 			"scripts.json 有条目但源文件缺失", "恢复源文件或重新 apply")
 		return
 	}
-	raw, err := r.scriptsFS.ReadFile(path)
+	raw, err := readFS.ReadFile(path)
 	if err != nil {
 		return
 	}

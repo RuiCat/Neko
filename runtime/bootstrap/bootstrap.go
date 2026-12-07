@@ -190,6 +190,16 @@ func New(options Options) (*Runtime, error) {
 	if err == nil && options.ScriptsDir != "" {
 		reg.SetScriptsFS(osfs.New(options.ScriptsDir))
 	}
+	// 实体脚本不进 scripts/：那是版本化的内核目录。它们跟实体库并列放在
+	// **数据目录**里（entities/<转义 id>/scripts/），这样发布内核不会带出
+	// 角色数据，删角色库也不会碰到内核。
+	//
+	// 注意这里不能用 store.FileSystem()：sqlite 后端的它根在 world.files/，
+	// 那是脚本注册表和 shared/ 的地盘，实体脚本混进去就和「跟实体库并列」
+	// 的意图不符了。
+	if err == nil && options.DataDir != "" {
+		reg.SetEntityScriptsScope(osfs.New(options.DataDir), ENTITY_SCRIPT_DIR)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("加载脚本注册表失败: %v", err)
 	}
@@ -352,6 +362,11 @@ func (r *Runtime) SaveExperts() error {
 // 和 entities/ 并列：一个装实体状态（数据库），一个装工作区（文件）。
 // 分开的好处是删工作区不会碰到状态，备份工作区也不用连数据库一起拷。
 const WORKSPACE_DIR = "workspaces"
+
+// ENTITY_SCRIPT_DIR 是实体脚本源的根（相对数据目录）。
+//
+// 与实体库同住 entities/：一个装状态（<id>.db），一个装脚本（<id>/scripts/）。
+const ENTITY_SCRIPT_DIR = "entities"
 
 // SHARED_DIR 是共享文件夹（相对数据目录）。
 //
