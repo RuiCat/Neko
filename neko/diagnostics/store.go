@@ -223,3 +223,21 @@ func sortRecords(records []Record) {
 		return left.ID < right.ID
 	})
 }
+
+// StoreAPI is what consumers need from the diagnostic store. The concrete
+// *Store implements it; a remote or null sink can implement it too.
+type StoreAPI interface {
+	Add(record Record) string
+	Snapshot(filter Filter, limit int) []Record
+	Summary(filter Filter) Summary
+	Generation() uint64
+	ForEntity(entity, script string, limit int) Scope
+	Len() int
+	SetNotify(notify func(record Record, op string))
+	ClearByScript(script string)
+	ClearByEntity(entity string)
+	ClearByCodeEntity(code, entity string)
+	ClearBySource(source string)
+}
+
+var _ StoreAPI = (*Store)(nil)

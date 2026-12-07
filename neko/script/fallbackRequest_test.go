@@ -14,7 +14,7 @@ import (
 // fallbackFixture loads the real script set and builds one idle character.
 type fallbackFixture struct {
 	store   RegistryStore
-	machine *engine.StateMachine
+	machine engine.Machine
 	ent     *entity.Entity
 }
 

@@ -22,7 +22,7 @@ import (
 
 type chatFixture struct {
 	chat   *Chat
-	writer *journal.Writer
+	writer journal.WriterAPI
 	dir    string
 }
 

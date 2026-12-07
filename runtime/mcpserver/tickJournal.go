@@ -63,5 +63,5 @@ func (s *Server) attachCompensation(record *journal.TurnRecord, result engine.Ti
 		return
 	}
 	record.Compensation = pkg
-	record.Gate = journal.Gate{Active: active, Version: gate.VersionOf(s.assembler.Gate)}
+	record.Gate = journal.Gate{Active: active, Version: gate.VersionOf(s.assembler.Gate())}
 }

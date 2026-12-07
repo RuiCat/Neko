@@ -30,7 +30,7 @@ func testSnapshot() hardstate.Snapshot {
 	}
 }
 
-func testBoard(t *testing.T) *blackboard.Board {
+func testBoard(t *testing.T) blackboard.BoardAPI {
 	t.Helper()
 	board := blackboard.New()
 	if err := board.SetSnapshot(testSnapshot()); err != nil {

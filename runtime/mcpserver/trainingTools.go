@@ -177,10 +177,10 @@ func readyForTraining(exportable, covered, minClass int) bool {
 
 // gateVersion 返回当前门控自报版本（未装配时为空）。
 func (s *Server) gateVersion() string {
-	if s.assembler == nil || s.assembler.Gate == nil {
+	if s.assembler == nil || s.assembler.Gate() == nil {
 		return ""
 	}
-	return gate.VersionOf(s.assembler.Gate)
+	return gate.VersionOf(s.assembler.Gate())
 }
 
 // gateTeach 校验并追加教师样本；任一条非法则整批拒绝，避免半批落地。

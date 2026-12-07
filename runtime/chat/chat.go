@@ -29,10 +29,10 @@ const DEFAULT_MAX_RECENT = 6
 type Options struct {
 	Store     entity.Store
 	Schema    hardstate.Schema
-	Sequence  *hardstate.Sequence
-	Board     *blackboard.Board
-	Assembler *compensation.Assembler
-	Journal   *journal.Writer
+	Sequence  hardstate.Sequencer
+	Board     blackboard.BoardAPI
+	Assembler compensation.AssemblerAPI
+	Journal   journal.WriterAPI
 	Provider  llm.Provider
 	Persona   string
 	SessionID string
@@ -121,7 +121,7 @@ func (c *Chat) Turn(ctx context.Context, input, tickID string) (Result, error) {
 	record.Source = journal.SOURCE_CHAT
 	record.UserInput = input
 	record.Compensation = pkg
-	record.Gate = journal.Gate{Active: active, Version: gate.VersionOf(c.options.Assembler.Gate)}
+	record.Gate = journal.Gate{Active: active, Version: gate.VersionOf(c.options.Assembler.Gate())}
 	record.EndedAt = &started
 
 	result := Result{TurnID: turnID, Package: pkg, Active: active}

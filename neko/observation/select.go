@@ -32,7 +32,7 @@ type StateEntry struct {
 // Select applies the policy to the events after since: noise and sub-threshold
 // changes are dropped, repeated normal changes of one path merge inside the
 // coalesce window, and the result is ordered critical-first then budget-capped.
-func Select(bus *Bus, scope string, since int64, limit int, policy *Policy) Selection {
+func Select(bus BusAPI, scope string, since int64, limit int, policy PolicyAPI) Selection {
 	version := bus.Version(scope)
 	if since > version {
 		since = version
@@ -113,7 +113,7 @@ func Select(bus *Bus, scope string, since int64, limit int, policy *Policy) Sele
 
 // State folds the whole retained stream into one latest value per path,
 // dropping noise, ordered critical-first then newest-first.
-func State(bus *Bus, scope string, policy *Policy) ([]StateEntry, int64, bool) {
+func State(bus BusAPI, scope string, policy PolicyAPI) ([]StateEntry, int64, bool) {
 	version := bus.Version(scope)
 	raw := bus.Stream(scope, 0, 0)
 	folded := make(map[string]StateEntry, len(raw))

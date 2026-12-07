@@ -187,3 +187,27 @@ func (b *Bus) Delete(scope string) {
 		}
 	}
 }
+
+// BusAPI is what the tick pipeline and the control plane need from the
+// observation stream.
+type BusAPI interface {
+	Append(event Event) Event
+	AppendAll(events []Event) []Event
+	Scopes() []string
+	ScopesForEntity(entityID string) []string
+	Stream(scope string, since int64, limit int) []Event
+	Version(scope string) int64
+	Delete(scope string)
+}
+
+var _ BusAPI = (*Bus)(nil)
+
+// PolicyAPI is the read-time tiering/budget contract.
+type PolicyAPI interface {
+	TierOf(path string) Tier
+	ThresholdOf(path string) float64
+	BudgetOf() Budget
+	VersionAt() int
+}
+
+var _ PolicyAPI = (*Policy)(nil)

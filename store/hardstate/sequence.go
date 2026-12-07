@@ -54,3 +54,13 @@ func (s *Sequence) Last() int {
 	defer s.mu.Unlock()
 	return s.last
 }
+
+// Sequencer is what the journal and the tick path need from the snapshot
+// sequence: issue the next id, resume from the last one.
+type Sequencer interface {
+	Next(now time.Time) string
+	SetLast(n int)
+	Last() int
+}
+
+var _ Sequencer = (*Sequence)(nil)

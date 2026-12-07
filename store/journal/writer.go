@@ -129,3 +129,13 @@ func (w *Writer) write(record TurnRecord) error {
 func dailyPath(dir string, day time.Time) string {
 	return filepath.Join(dir, day.Format("2006-01-02")+".jsonl")
 }
+
+// WriterAPI is what the tick path needs from the journal writer.
+type WriterAPI interface {
+	Append(record TurnRecord) error
+	Close() error
+	Dropped() int64
+	Failed() int64
+}
+
+var _ WriterAPI = (*Writer)(nil)

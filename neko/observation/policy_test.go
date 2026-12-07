@@ -80,8 +80,8 @@ func TestParsePolicyNormalizesInvalidValues(t *testing.T) {
 	if policy.Budget.MaxItems != DEFAULT_MAX_ITEMS {
 		t.Fatalf("非法条目上限应回落默认值，得到 %d", policy.Budget.MaxItems)
 	}
-	if policy.Version != POLICY_VERSION {
-		t.Fatalf("缺省版本应补为 %d，得到 %d", POLICY_VERSION, policy.Version)
+	if policy.VersionAt() != POLICY_VERSION {
+		t.Fatalf("缺省版本应补为 %d，得到 %d", POLICY_VERSION, policy.VersionAt())
 	}
 }
 

@@ -20,7 +20,7 @@ import (
 
 type tickFixture struct {
 	server  *Server
-	machine *engine.StateMachine
+	machine engine.Machine
 	entity  *entity.Entity
 	dataDir string
 }

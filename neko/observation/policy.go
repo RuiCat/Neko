@@ -176,3 +176,14 @@ func matchPattern(pattern, path string) bool {
 	}
 	return patternIndex == len(pattern)
 }
+
+// VersionAt reports the policy's declared schema version. It exists as a method
+// because PolicyAPI cannot name a struct field; the field itself stays exported
+// so the JSON decoder can target it (a tag on an unexported field is ignored,
+// which would silently drop "version" from every loaded policy).
+func (p *Policy) VersionAt() int {
+	if p == nil {
+		return 0
+	}
+	return p.Version
+}
