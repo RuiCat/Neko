@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/embedding"
 	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/neko/diagnostics"
 	"github.com/RuiCat/Neko/neko/engine"
@@ -52,6 +53,8 @@ type Server struct {
 	roots *workspace.Roots
 	// emoteSubdir 是表情库在共享文件夹下的子目录（默认 emotes）。
 	emoteSubdir string
+	// embedding 是 embedding 客户端；nil 表示未配置，emote_rebuild 不可用。
+	embedding *embedding.Client
 	// emotesEnabled 控制是否注册表情工具。
 	//
 	// 默认 false：emote_find 与 emote_rebuild 都要调 embedding（Ollama），
