@@ -329,7 +329,9 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	// 变成「这次调用能看哪个库」，最后才进工具。
 	// 两段都是中间件，业务代码注册；框架本身不认识实体与存储。
 	server.Use(
+		// 认证 → 授权 → 作用域：三步都在中间件链里，顺序不能换。
 		nekomcp.AuthMiddleware(headerResolver()),
+		nekomcp.ScopeMiddleware(toolGroup),
 		mcpserver.ScopeMiddleware(func(principal nekomcp.Principal) entity.Store {
 			if !principal.HasEntity() || r.Router == nil {
 				return nil // 未绑定：留给 resolveStore 回落到并集视图

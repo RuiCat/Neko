@@ -1017,3 +1017,62 @@ store := s.resolveStore(ctx)   // 优先取中间件注入的 scope，缺省回�
 
 新增 `TestEveryReadToolHonoursBinding` 固定三点：绑定视图含自己与场景、
 不含别的角色；`entityIDs(ctx)` 不泄漏；`allEntityIDs()` 仍看全量。
+
+## 15. 已实施：Principal.Scopes 强制
+
+### 15.1 认证 ≠ 授权
+
+`Principal.Scopes` 定义了但没人消费——一把只读 key 也能调 `entity_delete`。
+现在补上：
+
+```
+AuthMiddleware     你是谁     → Principal{Peer, Entity, Scopes}
+ScopeMiddleware    你能用什么 → 按工具的组比对 Scopes
+ScopeMiddleware    你能看什么 → 按 Entity 取 View（已在 §14.5）
+```
+
+三步都在中间件链里，顺序不能换（认证要先给出 Principal）。
+
+### 15.2 中间件的三条规则
+
+```go
+mcp.ScopeMiddleware(func(toolName string) mcp.Group { ... })
+```
+
+| 情况 | 行为 |
+|---|---|
+| 没有 Principal | 放行（stdio 单机，或没装认证） |
+| `Scopes` 为空 | 放行（不限组） |
+| 工具的组不在 `Scopes` | 拒绝，返回明确原因 |
+
+只拦 `tools/call`；`tools/list` 仍放行——客户端能看到工具清单但不一定能调。
+这比「藏起来」友好：调用方拿到「X 组不在允许范围」而不是「找不到工具」。
+
+### 15.3 「工具名 → 组」是业务知识
+
+框架只提供 `GroupOf` 回调，映射写在装配层（`runtime/bootstrap/scopes.go`）：
+
+```go
+{"entity_", GroupEngine}, {"neko_script_", GroupScript},
+{"gate_", GroupPersona},  {"nightly_run", GroupPipeline},
+{"context_", GroupHost},  ...
+```
+
+用前缀而不是逐条列举：工具名前缀本来就是这套工具的分组标记。
+新增工具沿用前缀就自动归类。
+
+**这里有个静默风险**：新工具如果前缀不在规则里，`toolGroup` 返回空串 →
+中间件放行 → 一把受限 key 也能调它。所以加了两条测试：
+
+- `TestEveryToolMapsToAGroup`：列出真实注册的全部工具，逐个断言有组
+- `TestGroupedToolsCoverAllGroups`：每个能力组都至少有一个工具（防止规则把
+  整组漏掉）
+
+### 15.4 测试
+
+| 用例 | 固定了什么 |
+|---|---|
+| `TestScopeMiddlewareRejectsForeignGroup` | 只允许 engine 组时，`nightly_run` 被拒、`entity_state_get` 放行 |
+| `TestScopeMiddlewareEmptyScopesAllowsAll` | 空 Scopes 不限制 |
+| `TestEveryToolMapsToAGroup` | 31 个真实工具都有组 |
+| `TestGroupedToolsCoverAllGroups` | 五个能力组都有覆盖 |
