@@ -13,7 +13,12 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 )
 
-// AddTemplate stores or replaces one template.
+// AddTemplate stores or replaces one template and materialises the domain
+// sub-tables it declares.
+//
+// 建表在这里而不是「第一次写实体时」：脚本一 apply，schema 就该跟上。
+// 否则「库里有哪些域」取决于有没有人刚好写过那个字段——那是运行时偶然，
+// 不是脚本声明的事实。
 func (s *Store) AddTemplate(typeName string, data map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -24,11 +29,16 @@ func (s *Store) AddTemplate(typeName string, data map[string]any) {
 		return
 	}
 	parents, _ := json.Marshal(s.parents[typeName])
-	_, _ = s.db.sql.Exec(
-		`INSERT INTO template(name, data, parents) VALUES(?, ?, ?)
-		 ON CONFLICT(name) DO UPDATE SET data=excluded.data, parents=excluded.parents`,
-		typeName, string(raw), string(parents),
-	)
+	_ = s.db.InTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(
+			`INSERT INTO template(name, data, parents) VALUES(?, ?, ?)
+			 ON CONFLICT(name) DO UPDATE SET data=excluded.data, parents=excluded.parents`,
+			typeName, string(raw), string(parents),
+		); err != nil {
+			return err
+		}
+		return s.ensureDomainsOfTemplate(tx, data)
+	})
 }
 
 // GetTemplate returns a deep copy, so a caller cannot mutate the store's copy.

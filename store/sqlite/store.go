@@ -53,6 +53,10 @@ func Open(path string) (*Store, error) {
 		parents:   map[string][]string{},
 		order:     map[string][]string{},
 	}
+	if err := store.seedDomainCatalog(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if err := store.Load(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -153,7 +157,7 @@ func (s *Store) loadEntitiesLocked() error {
 // domain sub-table. 拆表后没有「一张表查全部」的捷径，但域的数量是十几个、
 // 每个域的查询走本表主键，比在大表上按 entity_id 扫更快。
 func (s *Store) attachFieldsLocked(ent *entity.Entity) error {
-	tables, err := s.db.fieldTables()
+	tables, err := fieldTableNames(s.db)
 	if err != nil {
 		return err
 	}
@@ -200,9 +204,9 @@ func (s *Store) Save() error {
 
 func (s *Store) saveLocked() error {
 	return s.db.InTx(func(tx *sql.Tx) error {
-		// 清空所有已存在的域子表。新域在第一次写入时由 insertFields 建表。
-		// 注意走 tx 版本：事务占着唯一连接，用 db 会自锁。
-		tables, err := fieldTablesTx(tx)
+		// 清空所有已登记的域子表。注意走 tx 版本：事务占着唯一连接，
+		// 用 db 会自锁。
+		tables, err := fieldTableNamesQuery(tx)
 		if err != nil {
 			return err
 		}
@@ -269,9 +273,11 @@ func insertFields(tx *sql.Tx, entityID, prefix string, data map[string]any) erro
 		if err != nil {
 			continue
 		}
-		// 按顶层域路由到自己的子表：代谢→field_代谢、记忆→field_记忆。
-		table := tableFor(domainOf(path))
-		if err := ensureFieldTable(tx, table); err != nil {
+		// 按顶层域路由到自己的子表：表名来自域目录，不在代码里写死。
+		// 目录里没有的域说明这张表还没登记过（模板没声明它），就地登记并建表——
+		// 仍然是「由数据推导」，不是代码常量。
+		table, err := ensureDomain(tx, domainOf(path))
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(
