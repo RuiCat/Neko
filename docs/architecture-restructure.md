@@ -696,3 +696,83 @@ for _, seg := range strings.Split(cleaned, "/") {
 
 其中 `neko/script` 的 17 处含 symlink 检测与相对路径校验，在虚拟树上没有意义
 ——按 §12.1 的语义，symlink 直接废弃，那部分代码随之删除。
+
+## 13. 已实施：阶段 2 SQLite 后端（按域拆子表）
+
+### 13.1 表结构
+
+```
+entity        实体元信息（id / type / types）
+entity_key    实体键值对
+template      模板（data + parents 两个 JSON 列）
+field_<域>    按顶层域拆的字段子表
+meta          版本号等
+```
+
+**字段按域拆子表**，这是这一步的核心决定。脚本层的字段天然按顶层命名空间分组
+（代谢、睡眠、器官、记忆、任务…），一个角色就有上千行。单表的问题不是性能，
+而是语义：「查代谢」和「删记忆」都得在同一张大表上按前缀筛，扩展数据也没法
+长成自己的形状。拆开后每个域一张表：
+
+- 单域查询走本表主键，不用扫全表；
+- 清理一个域就是 `DELETE FROM field_代谢`；
+- 将来记忆/任务要加自己的列，直接在 `field_记忆` 上加，不动通用结构。
+
+表名从域名派生，所以必须安全化——域名来自脚本，绝不能让它拼进 DDL 原样执行。
+非 `[字母/数字/_]` 的字符转成 `_x<hex>_`，避免 `甲-乙` 与 `甲_乙` 撞表。无点的
+顶层标量进 `field_misc`。
+
+实测（真实 `scripts/` 语料 + 一个 `角色基础` 实体，跑两个 tick）：
+
+```
+43 张域子表，合计 1067 行，数据库文件 4.0 KB
+
+field_器官性状   380 行
+field_器官       104 行
+field_器官基础   100 行
+field_容器        56 行
+field_部件        44 行
+field_判定阈值    36 行
+field_基础        29 行
+field_代谢        24 行
+...
+```
+
+### 13.2 与 vfs 的关系：数据库 + 侧车目录
+
+`FileSystem()` 不返回空树，而是 `<db>.files/` 这个伴随目录。理由：
+
+数据库里装**实体数据与模板**（可事务、可迁移、可按实体分库）；
+`scipts.json`（派生索引）、`logs/`、`archives/` 这类**派生物**留在盘上
+——它们可以随时删、删了能重建，塞进库里只会让数据与索引混在一起。
+
+### 13.3 一个死锁坑
+
+`SetMaxOpenConns(1)` + 事务内用 `db.sql.Query` = 自锁。事务占着唯一连接，
+事务内的另一次查询会等这个连接释放，永远等不到。
+
+`saveLocked` 里要枚举域子表来清空，第一版直接调 `fieldTables()`（走 `db.sql`），
+测试 600 秒超时。修法是拆出 `fieldTablesTx(tx)`，事务内一律走 tx。
+
+这个坑在单连接 SQLite 上很典型：**任何在事务内发起的第二条连接都会死锁**。
+
+### 13.4 内存为权威副本
+
+`Store` 在内存里保留全部 `*entity.Entity`，读写先过内存，`Save()` 整事务覆盖。
+原因：引擎的 tick 是热路径，每次字段读写都打数据库会把一个 tick 变成上千次查询。
+代价是 `Save()` 全量重写（DELETE + INSERT），对单实体几百行来说远低于一次 tick。
+
+创建/删除会立刻 `Save()`：数据库后端没有「稍后落盘」的余地，进程退出就是丢数据。
+
+### 13.5 测试
+
+6 个用例，只依赖 `entity.Store` 接口，所以同一组将来能跑任何后端：
+
+| 用例 | 固定了什么 |
+|---|---|
+| `TestFieldsGoToDomainSubTables` | 字段落在各自的域表，且 misc 表按需创建 |
+| `TestRoundTripThroughSubTables` | 关库重开后嵌套字段与「列表里的映射」都能还原 |
+| `TestDeleteRemovesRows` | 删除实体后子表无残留 |
+| `TestTemplateRoundTrip` | 模板与父链持久化 |
+| `TestSafeDomainEscapesSpecials` | 域名转义（含注入尝试） |
+| `TestRealScriptsProduceDomainTables` | 真实脚本语料下产出 ≥10 张域表 |
