@@ -97,7 +97,7 @@ func (s *Server) recordEscalationDiagnostic(entityID string) {
 		Source:   "mcpserver",
 		Entity:   entityID,
 		Message:  "兜底补全请求已升级但无投递通道（未接上下文驱动）",
-		Hint:     "该实体空闲且需求越线，请在会话里回应，或启动 dsh-mcp 让升级能起回合",
+		Hint:     "该实体空闲且需求越线，请在会话里直接回应；自动起回合需要配置外部驱动（neko-context）",
 	})
 }
 
