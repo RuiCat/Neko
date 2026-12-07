@@ -26,7 +26,7 @@ const (
 // ensureFallbackHouse creates the fallback house and its rooms when absent,
 // then points every empty or dangling 位置.场景 at the default room. Each step
 // is a no-op when the content layer already provides valid entities.
-func ensureFallbackHouse(store *entity.Store) {
+func ensureFallbackHouse(store entity.Store) {
 	if store == nil {
 		return
 	}
@@ -51,7 +51,7 @@ func ensureFallbackHouse(store *entity.Store) {
 // createFallbackRooms makes the room entities (type 场景) and returns their ids
 // in config order. A room that already exists is kept as-is so runtime state
 // (occupants, item lists) is never overwritten.
-func createFallbackRooms(store *entity.Store, houseID string, rooms []config.FallbackRoom) []string {
+func createFallbackRooms(store entity.Store, houseID string, rooms []config.FallbackRoom) []string {
 	if !store.HasTemplate(sceneTemplateName) {
 		return nil
 	}
@@ -100,7 +100,7 @@ func createFallbackRooms(store *entity.Store, houseID string, rooms []config.Fal
 // seedRoomLinks writes each room's 连接 list, making the graph symmetric. A room
 // that already declares its own 连接 is left alone, so content-provided layouts
 // win over the config default.
-func seedRoomLinks(store *entity.Store, rooms []config.FallbackRoom) {
+func seedRoomLinks(store entity.Store, rooms []config.FallbackRoom) {
 	linkSet := make(map[string]map[string]bool, len(rooms))
 	for _, room := range rooms {
 		if name := strings.TrimSpace(room.Name); name != "" {
@@ -149,7 +149,7 @@ func seedRoomLinks(store *entity.Store, rooms []config.FallbackRoom) {
 }
 
 // createFallbackHouse makes the house entity and records its room list.
-func createFallbackHouse(store *entity.Store, houseID string, roomIDs []string) bool {
+func createFallbackHouse(store entity.Store, houseID string, roomIDs []string) bool {
 	if !store.HasTemplate(houseTemplateName) {
 		return false
 	}
@@ -191,7 +191,7 @@ func defaultRoomID(cfg config.Config) string {
 // repointDanglingScenes rewrites 位置.场景 for every entity that composes the
 // location kernel and whose scene is empty or missing. Entities without that
 // field are skipped: creating it would invent state the template never declared.
-func repointDanglingScenes(store *entity.Store, roomID, scenePath string) int {
+func repointDanglingScenes(store entity.Store, roomID, scenePath string) int {
 	if roomID == "" || scenePath == "" || store.Get(roomID) == nil {
 		return 0
 	}
@@ -219,12 +219,12 @@ func repointDanglingScenes(store *entity.Store, roomID, scenePath string) int {
 // lands in a real room before its first tick. OnCreate is a single slot shared
 // with the event bridge and the monitor, so this wraps the previous hook instead
 // of replacing it.
-func installScenePlacer(store *entity.Store, roomID, scenePath string) {
+func installScenePlacer(store entity.Store, roomID, scenePath string) {
 	if roomID == "" || scenePath == "" || store.Get(roomID) == nil {
 		return
 	}
-	previous := store.OnCreate
-	store.OnCreate = func(ent *entity.Entity) {
+	previous := store.OnCreate()
+	store.SetOnCreate(func(ent *entity.Entity) {
 		if ent != nil && ent.ID != roomID {
 			if current, err := ent.Get(scenePath); err == nil {
 				id, _ := current.(string)
@@ -236,11 +236,11 @@ func installScenePlacer(store *entity.Store, roomID, scenePath string) {
 		if previous != nil {
 			previous(ent)
 		}
-	}
+	})
 }
 
 // FallbackHouseID reports the configured fallback house id (diagnostics/tests).
 func FallbackHouseID() string { return strings.TrimSpace(config.Current().FallbackHouse) }
 
 // EnsureFallbackHouse is ensureFallbackHouse for callers outside bootstrap.
-func EnsureFallbackHouse(store *entity.Store) { ensureFallbackHouse(store) }
+func EnsureFallbackHouse(store entity.Store) { ensureFallbackHouse(store) }

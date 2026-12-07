@@ -26,7 +26,7 @@ import (
 // and one kitchen material.
 type flowFixture struct {
 	server  *Server
-	store   *entity.Store
+	store   entity.Store
 	dataDir string
 }
 

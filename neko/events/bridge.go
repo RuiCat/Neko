@@ -9,7 +9,7 @@ import (
 
 // Bridge attaches schema-driven change hooks to entities.
 type Bridge struct {
-	store   *entity.Store
+	store   entity.Store
 	bus     *Bus
 	mu      sync.RWMutex
 	schemas map[string]*entity.EntitySchema
@@ -23,7 +23,7 @@ type Bridge struct {
 }
 
 // NewBridge builds a bridge and refreshes schemas from current templates.
-func NewBridge(store *entity.Store, bus *Bus) *Bridge {
+func NewBridge(store entity.Store, bus *Bus) *Bridge {
 	bridge := &Bridge{store: store, bus: bus, schemas: map[string]*entity.EntitySchema{}, merged: map[string]*entity.EntitySchema{}}
 	bridge.Refresh()
 	return bridge

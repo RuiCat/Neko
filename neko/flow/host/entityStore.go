@@ -15,11 +15,11 @@ import (
 // single-field data seam. It keeps no copy of the data: reads and writes go to
 // the entities the store owns.
 type EntityStore struct {
-	store *entity.Store
+	store entity.Store
 }
 
 // NewEntityStore wraps a loaded entity store.
-func NewEntityStore(store *entity.Store) *EntityStore {
+func NewEntityStore(store entity.Store) *EntityStore {
 	return &EntityStore{store: store}
 }
 

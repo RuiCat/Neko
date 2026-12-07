@@ -48,15 +48,10 @@ func requiredPaths(runtime *bootstrap.Runtime, typeName string) map[string]bool 
 }
 
 func runAudit(runtime *bootstrap.Runtime) error {
-	templates := runtime.Store.Templates()
-	names := make([]string, 0, len(templates))
-	for name := range templates {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := runtime.Store.ListTemplates()
 	fmt.Printf("模板 %d 个:\n", len(names))
 	for _, name := range names {
-		fmt.Printf("  %-14s 字段 %d\n", name, len(leafPaths(templates[name])))
+		fmt.Printf("  %-14s 字段 %d\n", name, len(leafPaths(templateOf(runtime, name))))
 	}
 
 	registered := runtime.Registry.List()
@@ -108,4 +103,13 @@ func runAudit(runtime *bootstrap.Runtime) error {
 	}
 	fmt.Printf("\n汇总: 模板 %d，实体 %d，实例缺失字段 %d\n", len(names), len(rows), totalMissing)
 	return nil
+}
+
+// templateOf reads one template through the Store interface. ListTemplates
+// returns names only, so the body still comes from GetTemplate.
+func templateOf(runtime *bootstrap.Runtime, name string) map[string]any {
+	if template := runtime.Store.GetTemplate(name); template != nil {
+		return template
+	}
+	return map[string]any{}
 }

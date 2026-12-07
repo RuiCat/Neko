@@ -99,13 +99,13 @@ func (s *Server) wireHooks() {
 	listener := func(ent *entity.Entity, path string, oldValue, newValue any) {
 		s.hub.PublishDelta(ent.ID, path, oldValue, newValue)
 	}
-	previous := s.runtime.Store.OnCreate
-	s.runtime.Store.OnCreate = func(ent *entity.Entity) {
+	previous := s.runtime.Store.OnCreate()
+	s.runtime.Store.SetOnCreate(func(ent *entity.Entity) {
 		if previous != nil {
 			previous(ent)
 		}
 		ent.AddChangeListener(listener)
-	}
+	})
 	for _, ent := range s.runtime.Store.ListAll() {
 		ent.AddChangeListener(listener)
 	}

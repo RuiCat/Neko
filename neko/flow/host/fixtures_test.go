@@ -66,7 +66,7 @@ const materialTemplate = `{
 
 // newTestStore writes the templates into a temp directory and loads a real
 // entity.Store. The directory is returned so a test can reload from disk.
-func newTestStore(t *testing.T, npc string) (*entity.Store, string) {
+func newTestStore(t *testing.T, npc string) (entity.Store, string) {
 	t.Helper()
 	dir := t.TempDir()
 	templates := filepath.Join(dir, "templates")
@@ -91,7 +91,7 @@ func writeFixture(t *testing.T, path, content string) {
 }
 
 // createActor creates the one entity every flow settles.
-func createActor(t *testing.T, store *entity.Store) *entity.Entity {
+func createActor(t *testing.T, store entity.Store) *entity.Entity {
 	t.Helper()
 	actor, err := store.Create(testActorID, "角色基础", nil, nil)
 	if err != nil {
@@ -101,7 +101,7 @@ func createActor(t *testing.T, store *entity.Store) *entity.Entity {
 }
 
 // createMaterial creates one material entity with its kernel fields.
-func createMaterial(t *testing.T, store *entity.Store, id, name, scene string, quantity int) *entity.Entity {
+func createMaterial(t *testing.T, store entity.Store, id, name, scene string, quantity int) *entity.Entity {
 	t.Helper()
 	data := map[string]any{
 		condition.KEY_ITEM_NAME:     name,
@@ -117,7 +117,7 @@ func createMaterial(t *testing.T, store *entity.Store, id, name, scene string, q
 
 // reopenStore loads a second store from the same directory, which is how a test
 // proves a row reached the disk instead of only the entity in memory.
-func reopenStore(t *testing.T, dir string) *entity.Store {
+func reopenStore(t *testing.T, dir string) entity.Store {
 	t.Helper()
 	store := entity.NewStore(dir)
 	if err := store.Load(); err != nil {
@@ -223,7 +223,7 @@ func requireBool(t *testing.T, ent *entity.Entity, path string, want bool) {
 }
 
 // itemQuantity sums one material view row set; an empty scene counts every scene.
-func itemQuantity(t *testing.T, store *entity.Store, name, scene string) int {
+func itemQuantity(t *testing.T, store entity.Store, name, scene string) int {
 	t.Helper()
 	rows, err := NewItemsView(store).View()
 	if err != nil {
@@ -251,7 +251,7 @@ func itemQuantity(t *testing.T, store *entity.Store, name, scene string) int {
 }
 
 // requireItemQuantity asserts the item view holds want of one material.
-func requireItemQuantity(t *testing.T, store *entity.Store, name, scene string, want int) {
+func requireItemQuantity(t *testing.T, store entity.Store, name, scene string, want int) {
 	t.Helper()
 	if got := itemQuantity(t, store, name, scene); got != want {
 		t.Fatalf("item %q in scene %q = %d, want %d", name, scene, got, want)
@@ -259,7 +259,7 @@ func requireItemQuantity(t *testing.T, store *entity.Store, name, scene string, 
 }
 
 // materialEntity finds the material entity of one (name, scene).
-func materialEntity(t *testing.T, store *entity.Store, name, scene string) *entity.Entity {
+func materialEntity(t *testing.T, store entity.Store, name, scene string) *entity.Entity {
 	t.Helper()
 	for _, ent := range store.ListAll() {
 		if !entity.IsSubtypeOf(ent.Type, MATERIAL_TYPE) {

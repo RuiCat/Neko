@@ -10,7 +10,7 @@ import (
 )
 
 // SetTemplateParents stores or clears the explicit parents of one template.
-func (s *Store) SetTemplateParents(typeName string, parents []string) {
+func (s *MemStore) SetTemplateParents(typeName string, parents []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.order = map[string][]string{}
@@ -22,14 +22,14 @@ func (s *Store) SetTemplateParents(typeName string, parents []string) {
 }
 
 // GetTemplateParents returns a copy of one template's explicit parents.
-func (s *Store) GetTemplateParents(typeName string) []string {
+func (s *MemStore) GetTemplateParents(typeName string) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return CopyParents(s.parents[typeName])
 }
 
 // TemplateParentsSnapshot returns a deep copy of the whole parent table.
-func (s *Store) TemplateParentsSnapshot() map[string][]string {
+func (s *MemStore) TemplateParentsSnapshot() map[string][]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[string][]string, len(s.parents))
@@ -41,7 +41,7 @@ func (s *Store) TemplateParentsSnapshot() map[string][]string {
 
 // ResolveOrder returns the merge order used for one type (ancestors first,
 // typeName last).
-func (s *Store) ResolveOrder(typeName string) []string {
+func (s *MemStore) ResolveOrder(typeName string) []string {
 	s.mu.RLock()
 	cached, ok := s.order[typeName]
 	s.mu.RUnlock()
@@ -62,7 +62,7 @@ func (s *Store) ResolveOrder(typeName string) []string {
 }
 
 // Ancestors returns every template merged into typeName, excluding typeName.
-func (s *Store) Ancestors(typeName string) []string {
+func (s *MemStore) Ancestors(typeName string) []string {
 	order := s.ResolveOrder(typeName)
 	if len(order) == 0 || order[len(order)-1] != typeName {
 		return order
@@ -72,7 +72,7 @@ func (s *Store) Ancestors(typeName string) []string {
 
 // saveParentsFile writes the parents sidecar, removing it when the template has
 // no explicit parents. Callers must not hold s.mu.
-func (s *Store) saveParentsFile(typeName string) error {
+func (s *MemStore) saveParentsFile(typeName string) error {
 	parents := s.GetTemplateParents(typeName)
 	name := strings.ReplaceAll(typeName, ":", "_")
 	path := filepath.Join(s.dataDir, "templates", name+".parents.json")

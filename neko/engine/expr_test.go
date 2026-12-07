@@ -8,7 +8,7 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 )
 
-func newExprEnv(t *testing.T) (*entity.Store, *StateMachine) {
+func newExprEnv(t *testing.T) (entity.Store, *StateMachine) {
 	t.Helper()
 	store := entity.NewStore(t.TempDir())
 	store.AddTemplate("角色基础", map[string]any{

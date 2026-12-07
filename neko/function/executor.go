@@ -22,13 +22,13 @@ type compiledFunction struct {
 // Executor owns the registered .neko functions and runs them against one store.
 type Executor struct {
 	mu        sync.RWMutex
-	store     *entity.Store
+	store     entity.Store
 	functions map[string]*compiledFunction
 }
 
 // New creates an executor bound to store. The store may be nil for pure
 // functions that never touch entity state.
-func New(store *entity.Store) *Executor {
+func New(store entity.Store) *Executor {
 	return &Executor{store: store, functions: map[string]*compiledFunction{}}
 }
 

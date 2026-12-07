@@ -51,7 +51,7 @@ type Conflict struct {
 // StateMachine owns a rule set and executes ticks against one entity store.
 type StateMachine struct {
 	mu               sync.Mutex
-	store            *entity.Store
+	store            entity.Store
 	rules            []Rule
 	pendingConflicts map[string]Conflict
 	decisionPath     string
@@ -68,7 +68,7 @@ type StateMachine struct {
 }
 
 // New creates a state machine bound to a store.
-func New(store *entity.Store) *StateMachine {
+func New(store entity.Store) *StateMachine {
 	return &StateMachine{store: store, pendingConflicts: map[string]Conflict{}, bounds: map[string]fieldBounds{}}
 }
 
@@ -383,7 +383,7 @@ func (m *StateMachine) runSubjectRule(rule Rule, scopeSelector *entity.Selector,
 	return true
 }
 
-func filterEntities(store *entity.Store, selector entity.Selector, entities []*entity.Entity) []*entity.Entity {
+func filterEntities(store entity.Store, selector entity.Selector, entities []*entity.Entity) []*entity.Entity {
 	out := make([]*entity.Entity, 0, len(entities))
 	for _, ent := range entities {
 		if store.EntityMatches(selector, ent) {

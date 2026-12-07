@@ -81,7 +81,7 @@ func (h *Handler) handleSet(w http.ResponseWriter, r *http.Request, entityID str
 
 // writeAndSave mutates the entity, saves and rolls the memory value back when
 // the save fails and a previous value can be restored.
-func writeAndSave(store *entity.Store, ent *entity.Entity, path string, value any) *saveFailure {
+func writeAndSave(store entity.Store, ent *entity.Entity, path string, value any) *saveFailure {
 	oldValue, oldErr := ent.Get(path)
 	if err := ent.Set(path, value); err != nil {
 		return &saveFailure{err: err, rolledBack: true}

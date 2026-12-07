@@ -21,7 +21,7 @@ const KEY_ITEM_DESCRIPTION = "描述"
 // applyPlan is one settlement batch: the entities it touches with their
 // pre-batch snapshot and working copy, plus the material entities it creates.
 type applyPlan struct {
-	store   *entity.Store
+	store   entity.Store
 	targets map[string]*targetWrites
 	order   []string
 	creates []pendingCreate
@@ -56,7 +56,7 @@ type appliedWrite struct {
 
 // newApplyPlan validates every row against working copies. No entity is written
 // when it returns an error.
-func newApplyPlan(store *entity.Store, changes []settle.Change) (*applyPlan, error) {
+func newApplyPlan(store entity.Store, changes []settle.Change) (*applyPlan, error) {
 	if store == nil {
 		return nil, fmt.Errorf("no entity store")
 	}

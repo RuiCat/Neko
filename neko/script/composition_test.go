@@ -10,7 +10,7 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 )
 
-func newCompositionRegistry(t *testing.T) (*Registry, *entity.Store) {
+func newCompositionRegistry(t *testing.T) (*Registry, RegistryStore) {
 	t.Helper()
 	dir := t.TempDir()
 	store := entity.NewStore(dir)

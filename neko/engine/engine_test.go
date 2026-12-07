@@ -13,7 +13,7 @@ import (
 
 func stringPtr(value string) *string { return &value }
 
-func newTestStore(t *testing.T) *entity.Store {
+func newTestStore(t *testing.T) entity.Store {
 	t.Helper()
 	store := entity.NewStore(t.TempDir())
 	store.AddTemplate("角色基础", map[string]any{
@@ -29,7 +29,7 @@ func newTestStore(t *testing.T) *entity.Store {
 	return store
 }
 
-func setPath(t *testing.T, store *entity.Store, entityID, path string, value any) {
+func setPath(t *testing.T, store entity.Store, entityID, path string, value any) {
 	t.Helper()
 	ent := store.Get(entityID)
 	if ent == nil {
@@ -40,7 +40,7 @@ func setPath(t *testing.T, store *entity.Store, entityID, path string, value any
 	}
 }
 
-func expectPath(t *testing.T, store *entity.Store, entityID, path string, want any) {
+func expectPath(t *testing.T, store entity.Store, entityID, path string, want any) {
 	t.Helper()
 	ent := store.Get(entityID)
 	if ent == nil {
@@ -214,7 +214,7 @@ func TestSameValueSetNoTransition(t *testing.T) {
 	}
 }
 
-func clampEnv(t *testing.T) (*entity.Store, *StateMachine) {
+func clampEnv(t *testing.T) (entity.Store, *StateMachine) {
 	t.Helper()
 	store := entity.NewStore(t.TempDir())
 	store.AddTemplate("角色基础", map[string]any{

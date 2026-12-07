@@ -13,7 +13,7 @@ import (
 
 // fallbackFixture loads the real script set and builds one idle character.
 type fallbackFixture struct {
-	store   *entity.Store
+	store   RegistryStore
 	machine *engine.StateMachine
 	ent     *entity.Entity
 }

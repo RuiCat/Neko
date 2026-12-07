@@ -13,8 +13,9 @@ import (
 	"github.com/RuiCat/Neko/config"
 )
 
-// Store is the single owner of templates and entity state.
-type Store struct {
+// MemStore is the in-memory implementation of Store, backed by JSON files
+// under dataDir. A database backend implements the same Store interface.
+type MemStore struct {
 	mu        sync.RWMutex
 	dataDir   string
 	templates map[string]map[string]any
@@ -25,20 +26,21 @@ type Store struct {
 	// template or a parents sidecar changes, so every mutator clears it. Hot paths
 	// (engine.clampValue, bridge.HandleChange) resolve it on every write.
 	order map[string][]string
-	// OnCreate is called after a new entity is stored (used by the event bridge).
-	OnCreate func(entity *Entity)
+	// onCreate is called after a new entity is stored (event bridge, monitor,
+	// fallback-room placer). Reach it through SetOnCreate/OnCreate.
+	onCreate func(entity *Entity)
 }
 
 // NewStore creates a store rooted at dataDir.
-func NewStore(dataDir string) *Store {
-	return &Store{
+func NewStore(dataDir string) *MemStore {
+	return &MemStore{
 		dataDir: dataDir, templates: map[string]map[string]any{},
 		parents: map[string][]string{}, entities: map[string]*Entity{}, order: map[string][]string{},
 	}
 }
 
 // Load reads templates/*.json and entities.json.
-func (s *Store) Load() error {
+func (s *MemStore) Load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.templates = map[string]map[string]any{}
@@ -54,7 +56,7 @@ func (s *Store) Load() error {
 	return nil
 }
 
-func (s *Store) loadTemplatesLocked() error {
+func (s *MemStore) loadTemplatesLocked() error {
 	dir := filepath.Join(s.dataDir, "templates")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -88,7 +90,7 @@ func (s *Store) loadTemplatesLocked() error {
 }
 
 // loadParentsFileLocked reads one templates/<name>.parents.json sidecar.
-func (s *Store) loadParentsFileLocked(path string) {
+func (s *MemStore) loadParentsFileLocked(path string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return
@@ -105,7 +107,7 @@ func (s *Store) loadParentsFileLocked(path string) {
 	s.parents[strings.ReplaceAll(name, "_", ":")] = parents
 }
 
-func (s *Store) loadEntitiesLocked() error {
+func (s *MemStore) loadEntitiesLocked() error {
 	if err := s.loadEntitiesFileLocked(filepath.Join(s.dataDir, "entities.json")); err != nil {
 		return err
 	}
@@ -113,11 +115,11 @@ func (s *Store) loadEntitiesLocked() error {
 }
 
 // userEntitiesPath is the local-only 角色基础 entity store.
-func (s *Store) userEntitiesPath() string {
+func (s *MemStore) userEntitiesPath() string {
 	return filepath.Join(s.dataDir, "user", "entities.json")
 }
 
-func (s *Store) loadEntitiesFileLocked(path string) error {
+func (s *MemStore) loadEntitiesFileLocked(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -177,7 +179,7 @@ func hasLocalPrefix(name string) bool {
 
 // ComposeDefaults materializes an instance's field defaults: every listed type's
 // template chain (ancestors first), then the instance body.
-func (s *Store) ComposeDefaults(typeNames []string, body map[string]any) map[string]any {
+func (s *MemStore) ComposeDefaults(typeNames []string, body map[string]any) map[string]any {
 	merged := map[string]any{}
 	for _, name := range typeNames {
 		for _, item := range s.ResolveOrder(name) {
@@ -194,13 +196,13 @@ func (s *Store) ComposeDefaults(typeNames []string, body map[string]any) map[str
 }
 
 // Save atomically writes public entities and local-only role entities.
-func (s *Store) Save() error {
+func (s *MemStore) Save() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.saveLocked()
 }
 
-func (s *Store) saveLocked() error {
+func (s *MemStore) saveLocked() error {
 	public := map[string]any{}
 	user := map[string]any{}
 	for id, ent := range s.entities {
@@ -238,7 +240,7 @@ func marshalEntitiesFile(entities map[string]any) ([]byte, error) {
 }
 
 // MigrateUserEntities splits a legacy combined entities.json when needed.
-func (s *Store) MigrateUserEntities() error {
+func (s *MemStore) MigrateUserEntities() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := os.Stat(s.userEntitiesPath()); err == nil {
@@ -288,7 +290,7 @@ func atomicWrite(path string, data []byte) error {
 }
 
 // GetTemplate returns a deep copy of a template.
-func (s *Store) GetTemplate(typeName string) map[string]any {
+func (s *MemStore) GetTemplate(typeName string) map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	template, ok := s.templates[typeName]
@@ -302,7 +304,7 @@ func (s *Store) GetTemplate(typeName string) map[string]any {
 // nested values are read-only for the duration of the call; fn must not retain
 // them. Hot paths (engine.clampValue runs once per numeric write) use this
 // instead of GetTemplate, whose deep copy dominated tick cost.
-func (s *Store) WithTemplate(typeName string, fn func(template map[string]any)) bool {
+func (s *MemStore) WithTemplate(typeName string, fn func(template map[string]any)) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	template, ok := s.templates[typeName]
@@ -316,7 +318,7 @@ func (s *Store) WithTemplate(typeName string, fn func(template map[string]any)) 
 // AddTemplate stores or deep-merges a template. Merging (instead of replacing)
 // matches the Python store: later scripts may redefine a type without repeating
 // every field or annotation.
-func (s *Store) AddTemplate(typeName string, data map[string]any) {
+func (s *MemStore) AddTemplate(typeName string, data map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.order = map[string][]string{}
@@ -329,7 +331,7 @@ func (s *Store) AddTemplate(typeName string, data map[string]any) {
 
 // SaveTemplateFile persists one template to templates/<name>.json plus its
 // parents sidecar when the template declares @实体 parents.
-func (s *Store) SaveTemplateFile(typeName string) error {
+func (s *MemStore) SaveTemplateFile(typeName string) error {
 	template := s.GetTemplate(typeName)
 	if template == nil {
 		return fmt.Errorf("模板 '%s' 不存在", typeName)
@@ -346,7 +348,7 @@ func (s *Store) SaveTemplateFile(typeName string) error {
 }
 
 // DeleteTemplateFile removes templates/<name>.json and its parents sidecar.
-func (s *Store) DeleteTemplateFile(typeName string) error {
+func (s *MemStore) DeleteTemplateFile(typeName string) error {
 	name := strings.ReplaceAll(typeName, ":", "_")
 	err := os.Remove(filepath.Join(s.dataDir, "templates", name+".json"))
 	if err != nil && !os.IsNotExist(err) {
@@ -360,7 +362,7 @@ func (s *Store) DeleteTemplateFile(typeName string) error {
 
 // RemoveTemplate deletes a template, its parents record and reports whether it
 // existed.
-func (s *Store) RemoveTemplate(typeName string) bool {
+func (s *MemStore) RemoveTemplate(typeName string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.templates[typeName]
@@ -371,7 +373,7 @@ func (s *Store) RemoveTemplate(typeName string) bool {
 }
 
 // HasTemplate reports whether a template exists.
-func (s *Store) HasTemplate(typeName string) bool {
+func (s *MemStore) HasTemplate(typeName string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	_, ok := s.templates[typeName]
@@ -379,7 +381,7 @@ func (s *Store) HasTemplate(typeName string) bool {
 }
 
 // ListTemplates returns sorted template names.
-func (s *Store) ListTemplates() []string {
+func (s *MemStore) ListTemplates() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	names := make([]string, 0, len(s.templates))
@@ -391,7 +393,7 @@ func (s *Store) ListTemplates() []string {
 }
 
 // Create builds and stores a new entity.
-func (s *Store) Create(entityID, typeName string, data map[string]any, keys map[string]string) (*Entity, error) {
+func (s *MemStore) Create(entityID, typeName string, data map[string]any, keys map[string]string) (*Entity, error) {
 	s.mu.Lock()
 	if _, exists := s.entities[entityID]; exists {
 		s.mu.Unlock()
@@ -404,15 +406,15 @@ func (s *Store) Create(entityID, typeName string, data map[string]any, keys map[
 	}
 	s.entities[entityID] = ent
 	s.mu.Unlock()
-	if s.OnCreate != nil {
-		s.OnCreate(ent)
+	if s.onCreate != nil {
+		s.onCreate(ent)
 	}
 	return ent, nil
 }
 
 // CreateWithTypes builds and stores a new instance from its bracket type list;
 // the id is the instance access path (角色:猫猫) and no single Type is recorded.
-func (s *Store) CreateWithTypes(entityID string, types []string, data map[string]any, keys map[string]string) (*Entity, error) {
+func (s *MemStore) CreateWithTypes(entityID string, types []string, data map[string]any, keys map[string]string) (*Entity, error) {
 	s.mu.Lock()
 	if _, exists := s.entities[entityID]; exists {
 		s.mu.Unlock()
@@ -425,21 +427,21 @@ func (s *Store) CreateWithTypes(entityID string, types []string, data map[string
 	}
 	s.entities[entityID] = ent
 	s.mu.Unlock()
-	if s.OnCreate != nil {
-		s.OnCreate(ent)
+	if s.onCreate != nil {
+		s.onCreate(ent)
 	}
 	return ent, nil
 }
 
 // Get returns an entity by id.
-func (s *Store) Get(entityID string) *Entity {
+func (s *MemStore) Get(entityID string) *Entity {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.entities[entityID]
 }
 
 // GetOrRaise returns an entity or an error.
-func (s *Store) GetOrRaise(entityID string) (*Entity, error) {
+func (s *MemStore) GetOrRaise(entityID string) (*Entity, error) {
 	ent := s.Get(entityID)
 	if ent == nil {
 		return nil, &PathNotFoundError{Message: fmt.Sprintf("实体 '%s' 不存在", entityID)}
@@ -448,7 +450,7 @@ func (s *Store) GetOrRaise(entityID string) (*Entity, error) {
 }
 
 // Delete removes an entity.
-func (s *Store) Delete(entityID string) bool {
+func (s *MemStore) Delete(entityID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.entities[entityID]; !ok {
@@ -459,7 +461,7 @@ func (s *Store) Delete(entityID string) bool {
 }
 
 // ListAll returns all entities sorted by id.
-func (s *Store) ListAll() []*Entity {
+func (s *MemStore) ListAll() []*Entity {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]*Entity, 0, len(s.entities))
@@ -471,7 +473,7 @@ func (s *Store) ListAll() []*Entity {
 }
 
 // EntityMatches reports whether an entity matches a selector.
-func (s *Store) EntityMatches(sel Selector, ent *Entity) bool {
+func (s *MemStore) EntityMatches(sel Selector, ent *Entity) bool {
 	var classifications []string
 	if raw, ok := ent.GetOrNone(config.Current().ClassificationField).([]any); ok {
 		for _, item := range raw {
@@ -505,7 +507,7 @@ func (s *Store) EntityMatches(sel Selector, ent *Entity) bool {
 }
 
 // QuerySelector returns all matching entities.
-func (s *Store) QuerySelector(sel Selector) []*Entity {
+func (s *MemStore) QuerySelector(sel Selector) []*Entity {
 	var out []*Entity
 	for _, ent := range s.ListAll() {
 		if s.EntityMatches(sel, ent) {
@@ -516,7 +518,7 @@ func (s *Store) QuerySelector(sel Selector) []*Entity {
 }
 
 // Query supports id / type wildcard / key: / field=value queries.
-func (s *Store) Query(query string) ([]*Entity, error) {
+func (s *MemStore) Query(query string) ([]*Entity, error) {
 	query = strings.TrimSpace(query)
 	if strings.HasPrefix(query, "key:") {
 		spec := query[4:]
@@ -544,7 +546,7 @@ func (s *Store) Query(query string) ([]*Entity, error) {
 }
 
 // QueryByKey returns entities carrying a key (and matching value when given).
-func (s *Store) QueryByKey(key, value string) []*Entity {
+func (s *MemStore) QueryByKey(key, value string) []*Entity {
 	var out []*Entity
 	for _, ent := range s.ListAll() {
 		actual, ok := ent.Keys[key]
@@ -559,7 +561,7 @@ func (s *Store) QueryByKey(key, value string) []*Entity {
 }
 
 // Resolve reads a path from an entity, falling back to templates.
-func (s *Store) Resolve(entityID, path string) (any, error) {
+func (s *MemStore) Resolve(entityID, path string) (any, error) {
 	ent, err := s.GetOrRaise(entityID)
 	if err != nil {
 		return nil, err
@@ -568,7 +570,7 @@ func (s *Store) Resolve(entityID, path string) (any, error) {
 }
 
 // SetPath writes a path and persists the store.
-func (s *Store) SetPath(entityID, path string, value any) error {
+func (s *MemStore) SetPath(entityID, path string, value any) error {
 	ent, err := s.GetOrRaise(entityID)
 	if err != nil {
 		return err
@@ -580,21 +582,21 @@ func (s *Store) SetPath(entityID, path string, value any) error {
 }
 
 // Count returns the number of entities.
-func (s *Store) Count() int {
+func (s *MemStore) Count() int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return len(s.entities)
 }
 
 // Loaded reports whether Load completed.
-func (s *Store) Loaded() bool {
+func (s *MemStore) Loaded() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.loaded
 }
 
 // Templates returns a deep copy of the template map.
-func (s *Store) Templates() map[string]map[string]any {
+func (s *MemStore) Templates() map[string]map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[string]map[string]any, len(s.templates))
@@ -602,4 +604,18 @@ func (s *Store) Templates() map[string]map[string]any {
 		out[name] = deepCopyMap(template)
 	}
 	return out
+}
+
+// SetOnCreate installs the creation hook.
+func (s *MemStore) SetOnCreate(hook func(*Entity)) {
+	s.mu.Lock()
+	s.onCreate = hook
+	s.mu.Unlock()
+}
+
+// OnCreate returns the current creation hook (nil when unset).
+func (s *MemStore) OnCreate() func(*Entity) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.onCreate
 }

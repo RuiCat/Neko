@@ -11,7 +11,7 @@ import (
 )
 
 // newOccupancyStore builds two scenes and two NPCs sharing S001-LR.
-func newOccupancyStore(t *testing.T) *entity.Store {
+func newOccupancyStore(t *testing.T) entity.Store {
 	t.Helper()
 	store := entity.NewStore(t.TempDir())
 	if err := store.Load(); err != nil {
@@ -34,7 +34,7 @@ func newOccupancyStore(t *testing.T) *entity.Store {
 }
 
 // occupants reads one scene's 在场 list as strings ("" when absent).
-func occupants(t *testing.T, store *entity.Store, sceneID string) []string {
+func occupants(t *testing.T, store entity.Store, sceneID string) []string {
 	t.Helper()
 	scene := store.Get(sceneID)
 	if scene == nil {
@@ -50,7 +50,7 @@ func occupants(t *testing.T, store *entity.Store, sceneID string) []string {
 
 // moveActor writes the actor's current-scene field the way an external write
 // (or a done tick) leaves it.
-func moveActor(t *testing.T, store *entity.Store, npcID, sceneID string) {
+func moveActor(t *testing.T, store entity.Store, npcID, sceneID string) {
 	t.Helper()
 	if err := store.Get(npcID).Set(config.Current().ScenePath(), sceneID); err != nil {
 		t.Fatalf("移动 %s: %v", npcID, err)

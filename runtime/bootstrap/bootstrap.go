@@ -63,7 +63,7 @@ type Options struct {
 // one store, engine, event system, registry, diagnostics store and state logger.
 type Runtime struct {
 	Config      config.Config
-	Store       *entity.Store
+	Store       entity.Store
 	Machine     *engine.StateMachine
 	Funcs       *function.Executor
 	Events      *events.System
