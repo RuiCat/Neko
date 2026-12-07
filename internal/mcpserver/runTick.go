@@ -2,10 +2,13 @@
 package mcpserver
 
 import (
+	"fmt"
 	"log"
 	"time"
 
+	"github.com/RuiCat/Neko/internal/config"
 	"github.com/RuiCat/Neko/internal/engine"
+	"github.com/RuiCat/Neko/internal/entity"
 )
 
 const (
@@ -63,10 +66,17 @@ func (s *Server) runTickLocked(scope string, options TickOptions) (engine.TickRe
 	if scope == "" {
 		scope = "*"
 	}
+	advanced := 0
 	if options.AdvanceMinutes > 0 {
 		// In-world clock: only the tick path advances it, before rules evaluate.
-		s.AdvanceWorldClock(options.AdvanceMinutes)
+		if _, wrote := s.AdvanceWorldClock(options.AdvanceMinutes); wrote {
+			advanced = options.AdvanceMinutes
+		}
 	}
+	// 时间轴对齐：时钟这一 tick 实际走了多少分钟，生理与物品变质就按多少分钟结算。
+	// 时钟没走（手动 tick / 推进失败）时显式写 0，让 `流逝分钟 > 0` 的守卫全部失效，
+	// 而不是沿用模板里那个不会变化的常量。
+	minutesChanged := s.syncTickMinutes(advanced)
 	result := s.machine.Tick(scope)
 	s.recordTick(result)
 	if s.logger != nil {
@@ -79,7 +89,8 @@ func (s *Server) runTickLocked(scope string, options TickOptions) (engine.TickRe
 	// save; the bus cannot fail the tick.
 	s.observeTick(result)
 	s.publishTick(result)
-	if options.SkipSaveWhenUnchanged && len(result.Transitions) == 0 && len(result.Conflicts) == 0 && len(result.Writes) == 0 {
+	if options.SkipSaveWhenUnchanged && len(result.Transitions) == 0 && len(result.Conflicts) == 0 &&
+		len(result.Writes) == 0 && !minutesChanged {
 		return result, nil
 	}
 	if err := s.store.Save(); err != nil {
@@ -162,4 +173,50 @@ func nonNilSlice[T any](values []T) []T {
 		return []T{}
 	}
 	return values
+}
+
+// elapsedMinutePath is the per-character field every time-driven script reads
+// as "本 tick 走了几分钟" (metabolism, sleep, memory, education...). Syncing it
+// with the world clock is what keeps one time axis.
+func elapsedMinutePath() string { return config.Current().ElapsedMinutePath }
+
+// ElapsedMinutePath exposes the configured elapsed-minute field for callers
+// that need to read or assert it.
+func ElapsedMinutePath() string { return elapsedMinutePath() }
+
+// syncTickMinutes pins every time-driven reader to the minutes this tick
+// actually advanced. 0 is written on purpose, not skipped: when the clock did
+// not move, physiology and item spoilage must not move either, and the
+// `流逝分钟 > 0` guards are what enforce that.
+//
+// It reports whether any value actually changed, so a steady 0 costs neither a
+// write nor a save.
+func (s *Server) syncTickMinutes(minutes int) bool {
+	if s.store == nil {
+		return false
+	}
+	changed := setIfChanged(s.store.Get(worldEntityID()), config.Current().WorldStepPath, minutes)
+	for _, ent := range s.store.ListAll() {
+		if setIfChanged(ent, elapsedMinutePath(), minutes) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// setIfChanged writes path only when the stored value differs. Unknown paths are
+// left alone: an entity that does not compose the time kernel has nothing to
+// sync, and creating the field would invent state the template never declared.
+func setIfChanged(ent *entity.Entity, path string, value any) bool {
+	if ent == nil || path == "" {
+		return false
+	}
+	current, err := ent.Get(path)
+	if err != nil {
+		return false
+	}
+	if fmt.Sprint(current) == fmt.Sprint(value) {
+		return false
+	}
+	return ent.Set(path, value) == nil
 }

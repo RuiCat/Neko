@@ -62,6 +62,25 @@ type Config struct {
 	WorldTimePath  string `json:"world_time_path"`
 	WorldMonthPath string `json:"world_month_path"`
 	WorldPhasePath string `json:"world_phase_path"`
+	// WorldStepPath is the world field holding this tick's step in minutes. The
+	// tick writes the minutes it actually advanced here, so item spoilage and
+	// physiology share one time axis instead of reading a stale constant.
+	WorldStepPath string `json:"world_step_path"`
+	// FallbackHouse is the fallback home: one house entity holding several
+	// rooms. Bootstrap materialises it (and its rooms) when absent, and points
+	// every dangling 位置.场景 at FallbackRoom, so 场景环境温读取() and the rest
+	// of the metabolic chain always resolve.
+	FallbackHouse string `json:"fallback_house"`
+	// FallbackRoom is the room new/stranded characters are placed in; it must be
+	// one of FallbackRooms' names. Empty means the first room.
+	FallbackRoom string `json:"fallback_room"`
+	// FallbackRooms seeds the house: room name plus its in-room points. In-room
+	// movement only accepts these (plus "房间中央", which is always legal).
+	FallbackRooms []FallbackRoom `json:"fallback_rooms"`
+	// ElapsedMinutePath is the per-character field carrying how many minutes
+	// this tick advanced. The tick writes it before rules run, so every
+	// time-driven script reads one value. Data-overridable.
+	ElapsedMinutePath string `json:"elapsed_minute_path"`
 	// Persona is the fallback system persona for the local chat command.
 	// Data, not source: empty means a neutral one-line default.
 	Persona string `json:"persona"`
@@ -71,6 +90,18 @@ type Config struct {
 	// applies. A relative value resolves against the config file's directory;
 	// the -emote-dir flag and $ASTRBOX_EMOTE_DIR win over it.
 	EmoteDir string `json:"emote_dir"`
+}
+
+// FallbackRoom names one room of the fallback house, its in-room points and
+// the rooms it connects to. A listed link is made symmetric at startup, so a
+// single side is enough.
+type FallbackRoom struct {
+	// Name is the room entity id and its display name.
+	Name string `json:"name"`
+	// Points are the in-room positions movement accepts.
+	Points []string `json:"points"`
+	// Links are the adjacent room ids a 换房间 action may target.
+	Links []string `json:"links,omitempty"`
 }
 
 // Default returns the vocabulary used by the bundled data and scripts.
@@ -94,6 +125,18 @@ func Default() Config {
 		WorldTimePath:        "环境.当前时间",
 		WorldMonthPath:       "环境.当前月份",
 		WorldPhasePath:       "状态.阶段",
+		WorldStepPath:        "状态.每tick分钟",
+		ElapsedMinutePath:    "代谢.流逝分钟",
+		FallbackHouse:        "房子",
+		FallbackRoom:         "客厅",
+		FallbackRooms: []FallbackRoom{
+			// 星形拓扑：所有房间都从客厅进出。连通是对称补齐的，
+			// 所以只在客厅这一侧写一遍就够。
+			{Name: "客厅", Points: []string{"房间中央", "沙发", "窗边", "门口"}, Links: []string{"卧室", "厨房", "浴室"}},
+			{Name: "卧室", Points: []string{"房间中央", "床", "书桌", "窗边"}},
+			{Name: "厨房", Points: []string{"房间中央", "灶台", "桌边", "水池"}},
+			{Name: "浴室", Points: []string{"房间中央", "浴缸", "镜子前"}},
+		},
 	}
 }
 
