@@ -26,6 +26,7 @@ import (
 	"github.com/RuiCat/Neko/store/hardstate"
 	"github.com/RuiCat/Neko/store/journal"
 	"github.com/RuiCat/Neko/store/router"
+	"github.com/RuiCat/Neko/workspace"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -43,6 +44,10 @@ type Server struct {
 	contextDriver *driver.Driver
 	// contextTools registers the cross-context tools; the dsh-mcp entry sets it.
 	contextTools bool
+	// workspaces 是实体工作区管理器；nil 表示工作区工具未启用。
+	workspaces *workspace.Manager
+	// workspaceObserver 接收工作区变化（ws 推送用）。
+	workspaceObserver func(entityID, area, op, id string)
 	// tickMu serializes RunTick so MCP tools and the control plane share one
 	// in-flight tick per process.
 	tickMu sync.Mutex
@@ -186,6 +191,8 @@ func (s *Server) Registry() *nekomcp.Registry {
 	reg.AddGroup(nekomcp.GroupEngine, "event_log", s.addEventLogTool)
 	reg.AddGroup(nekomcp.GroupEngine, "observation", s.addObservationTool)
 	reg.AddGroup(nekomcp.GroupEngine, "world_clock", s.addWorldClockTool)
+	// 工作区：每个实体一块独立目录，文件/记忆/任务/对话都在里面。
+	reg.AddGroup(nekomcp.GroupEngine, "workspace", s.addWorkspaceTools)
 	reg.AddGroup(nekomcp.GroupScript, "script", s.addScriptTools)
 	reg.AddGroup(nekomcp.GroupScript, "script_file", s.addScriptFileTools)
 	reg.AddGroup(nekomcp.GroupPersona, "training", s.addTrainingTools)

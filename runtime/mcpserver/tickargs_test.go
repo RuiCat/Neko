@@ -1,48 +1,51 @@
-// 工具 schema 测试：所有 jsonschema tag 必须能被 SDK 解析。
+// 工具注册测试：所有工具的 schema 必须能被 SDK 接受。
 //
-// 这条断言来自一次真实的崩溃：tag 里写了「（0=不推进时钟）」，
-// SDK 把 `0=` 当成一个 EXPRESSION，直接 panic 在 AddTool 里——
-// 而且是**请求到达时**才 panic（Bind 是懒加载的），服务看着起来了，
-// 一调工具就空响应。
+// 这组断言来自两次真实的崩溃：jsonschema tag 里写了「（0=不推进时钟）」、
+// 「（留空=files/ 根）」，SDK 把 `x=` 当成表达式，AddTool 直接 panic。
+//
+// 而且 panic 发生在**请求到达时**（Bind 是懒加载的），服务看着启动成功，
+// 一调工具就空响应——比启动失败更难查。
 package mcpserver
 
 import (
-	"reflect"
-	"strings"
 	"testing"
+
+	"github.com/RuiCat/Neko/neko/engine"
+	"github.com/RuiCat/Neko/neko/entity"
+	registry "github.com/RuiCat/Neko/neko/script"
+	"github.com/RuiCat/Neko/vfs/osfs"
+	"github.com/RuiCat/Neko/workspace"
 )
 
-// TestToolArgTagsAreParseable 遍历全部工具参数类型的 jsonschema tag。
-func TestToolArgTagsAreParseable(t *testing.T) {
-	types := []any{
-		tickArgs{}, resolveArgs{}, worldClockArgs{},
+// TestEveryToolHasValidSchema 把全部能力组注册一遍。
+//
+// 走真实注册路径而不是扫描源码：Bind 会遍历每个组、执行每个 AddTool，
+// 任何一个参数类型的 tag 有问题都会在这里 panic。新增工具自动被覆盖，
+// 不需要维护类型清单。
+func TestEveryToolHasValidSchema(t *testing.T) {
+	dir := t.TempDir()
+	store := entity.NewStore(dir)
+	if err := store.Load(); err != nil {
+		t.Fatalf("load: %v", err)
 	}
-	for _, sample := range types {
-		kind := reflect.TypeOf(sample)
-		for index := 0; index < kind.NumField(); index++ {
-			field := kind.Field(index)
-			tag := field.Tag.Get("jsonschema")
-			if tag == "" {
-				continue
-			}
-			// SDK 的格式是 `名称,type,required,EXPRESSION=值`。
-			// 关键词位不允许出现 `WORD=` 之外的东西，最容易踩的是
-			// 描述里随手写的「0=xxx」或「a=b」。
-			for _, part := range strings.Split(tag, ",") {
-				part = strings.TrimSpace(part)
-				if !strings.Contains(part, "=") {
-					continue
-				}
-				key := part[:strings.Index(part, "=")]
-				switch key {
-				case "maximum", "minimum", "exclusiveMaximum", "exclusiveMinimum",
-					"maxLength", "minLength", "pattern", "multipleOf", "format":
-					continue
-				}
-				t.Fatalf("%s.%s 的 jsonschema tag 里有非法关键词 %q（整条: %q）——"+
-					"描述里别写「x=值」，SDK 会当表达式解析并 panic",
-					kind.Name(), field.Name, part, tag)
-			}
+	machine := engine.New(store)
+	reg, err := registry.New(store, machine, store.FileSystem(), "scripts.json", "/")
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	server := New(store, machine, reg)
+	// 打开可选能力组，让它们也参与注册校验。
+	server.EnableContextTools()
+	server.SetWorkspaces(workspace.NewManager(osfs.New(dir), "workspaces"))
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			t.Fatalf("注册工具时 panic（多半是某个 jsonschema tag 里写了「x=值」）:\n%v", recovered)
 		}
+	}()
+	// MCPServer() 会走 Registry().Bind()，遍历全部已注册的组；
+	// 任何 AddTool 出错都在这里暴露。
+	if server.MCPServer() == nil {
+		t.Fatal("没有建出 MCP server")
 	}
 }

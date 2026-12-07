@@ -14,6 +14,8 @@ require (
 	github.com/RuiCat/Neko/persona v0.0.0
 	github.com/RuiCat/Neko/pipeline v0.0.0
 	github.com/RuiCat/Neko/store v0.0.0
+	github.com/RuiCat/Neko/vfs v0.0.0
+	github.com/RuiCat/Neko/workspace v0.0.0
 )
 
 require (
@@ -32,4 +34,6 @@ replace (
 	github.com/RuiCat/Neko/persona => ../persona
 	github.com/RuiCat/Neko/pipeline => ../pipeline
 	github.com/RuiCat/Neko/store => ../store
+	github.com/RuiCat/Neko/vfs => ../vfs
+	github.com/RuiCat/Neko/workspace => ../workspace
 )

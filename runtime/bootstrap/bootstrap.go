@@ -17,6 +17,7 @@ import (
 	"github.com/RuiCat/Neko/neko/events"
 	"github.com/RuiCat/Neko/neko/function"
 	"github.com/RuiCat/Neko/neko/observation"
+	"github.com/RuiCat/Neko/workspace"
 	"github.com/RuiCat/Neko/neko/script"
 	"github.com/RuiCat/Neko/persona/blackboard"
 	"github.com/RuiCat/Neko/persona/compensation"
@@ -305,9 +306,17 @@ func (r *Runtime) SaveExperts() error {
 
 // NewMCPServer wires the runtime into an MCP tool server, keeping the tool
 // registry and result conventions of astrbox-mcp unchanged.
+// WORKSPACE_DIR 是实体工作区根目录（相对数据目录）。
+//
+// 和 entities/ 并列：一个装实体状态（数据库），一个装工作区（文件）。
+// 分开的好处是删工作区不会碰到状态，备份工作区也不用连数据库一起拷。
+const WORKSPACE_DIR = "workspaces"
+
 func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	server := mcpserver.New(r.Store, r.Machine, r.Registry)
 	server.SetDataDir(r.DataDir)
+	// 实体工作区：每个实体一块独立目录，文件/记忆/任务/对话都在里面。
+	server.SetWorkspaces(workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR))
 	server.SetEventBridge(r.Events.Bridge())
 	server.SetEventBus(r.Events.Bus())
 	server.SetDiagnostics(r.Diagnostics)

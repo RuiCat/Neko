@@ -26,6 +26,13 @@ func JSON(value any) (*sdk.CallToolResult, any, error) {
 //
 // 返回的是结果而不是 error：MCP 的工具级失败（参数不对、实体不存在）要让
 // 客户端看到文字，而不是让协议层报错。
+//
+// IsError=true 是关键：协议层有这个字段，客户端据此把「工具失败」和
+// 「正常返回了一句话」区分开。不设的话，失败看起来和成功一样——
+// 模型会把 ❌ 那句当结论继续往下走。
 func Fail(format string, args ...any) (*sdk.CallToolResult, any, error) {
-	return Text("❌ " + fmt.Sprintf(format, args...))
+	return &sdk.CallToolResult{
+		Content: []sdk.Content{&sdk.TextContent{Text: "❌ " + fmt.Sprintf(format, args...)}},
+		IsError: true,
+	}, nil, nil
 }

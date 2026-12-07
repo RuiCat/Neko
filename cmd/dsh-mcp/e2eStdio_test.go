@@ -14,18 +14,29 @@ import (
 // K20 added the control tools: observation_get, world_clock, entity_delete and
 // the six operational wrappers; the training tools (gate_status/gate_teach/
 // gate_train) extend the same set for agent-driven training.
+// frozenTools 是工具清单的冻结快照（按名字排序）。
+//
+// 它防的是「工具被意外删掉或改名」——那种改动会让依赖它的客户端静默失效。
+// 新增工具要来这里补一行：这是有意的摩擦，强迫改动者想一下「这个工具该归哪个组、
+// 要不要加进 scopes 映射」。
 var frozenTools = []string{
 	"candidate_apply", "candidate_resolve", "candidates_list",
 	"context_list", "context_send",
-	"diagnostics_query", "emote_find", "entity_create", "entity_delete", "entity_query",
-	"entity_snapshot", "entity_state_get", "entity_state_set", "event_log",
+	"diagnostics_query", "emote_find",
+	"entity_create", "entity_delete", "entity_query", "entity_snapshot",
+	"entity_state_get", "entity_state_set", "event_log",
 	"flow_run",
+	"fs_delete", "fs_list", "fs_read", "fs_write",
 	"gate_status", "gate_teach", "gate_train",
 	"inventory", "judge_run",
+	"memory_forget", "memory_list", "memory_recall", "memory_save",
 	"neko_script_apply", "neko_script_list", "neko_script_read",
 	"neko_script_remove", "neko_script_validate", "neko_script_write",
 	"nightly_run", "observation_get", "repair_rollback",
-	"state_machine_resolve", "state_machine_tick", "stats", "world_clock",
+	"state_machine_resolve", "state_machine_tick", "stats",
+	"talk_inbox", "talk_outbox", "talk_send",
+	"task_add", "task_drop", "task_list", "task_update",
+	"world_clock",
 }
 
 // TestE2EStdioToolsListAndStdoutPurity checks tools/list equals the frozen 33
