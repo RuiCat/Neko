@@ -15,6 +15,7 @@ import (
 func main() {
 	dataDir := flag.String("data-dir", defaultDataDir(), "state directory: entities.json, templates/, archives/, logs/")
 	scriptsDir := flag.String("scripts-dir", defaultScriptsDir(), "scripts directory: scripts.json, *.neko, rules.json")
+	storeKind := flag.String("store", "", "存储后端：json（默认）或 sqlite")
 	transport := flag.String("transport", "stdio", "transport: stdio or http")
 	addr := flag.String("addr", "127.0.0.1:8765", "listen address for -transport=http")
 	configPath := flag.String("config", "config.json", "domain config JSON (missing file = defaults)")
@@ -24,7 +25,7 @@ func main() {
 	flag.Parse()
 
 	runtime, err := bootstrap.New(bootstrap.Options{
-		DataDir: *dataDir, ScriptsDir: *scriptsDir, ConfigPath: *configPath,
+		DataDir: *dataDir, StoreKind: *storeKind, ScriptsDir: *scriptsDir, ConfigPath: *configPath,
 		Journal: true, NightlyAt: *nightlyAt, NightlyFactor: *nightlyFactor,
 		EmoteDir: *emoteDir,
 	})
