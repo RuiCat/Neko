@@ -17,8 +17,12 @@ var migrations = []string{
 		type  TEXT NOT NULL DEFAULT '',
 		types TEXT NOT NULL DEFAULT '[]'
 	);`,
-	// 字段不在这里建表：它们按顶层域拆成 field_<域> 子表，由 table.go 在
-	// 第一次写入时惰性创建。见 table.go 的文件头注释。
+	// 域目录：域名 → 子表名。域名与表名都是脚本推导出来的，不是代码常量，
+	// 所以必须持久化——重启后要知道「哪些域存在」「各自落在哪张表」。
+	`CREATE TABLE IF NOT EXISTS field_domain (
+		domain     TEXT PRIMARY KEY,
+		table_name TEXT NOT NULL
+	);`,
 	`CREATE TABLE IF NOT EXISTS entity_key (
 		entity_id TEXT NOT NULL,
 		key       TEXT NOT NULL,

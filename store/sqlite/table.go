@@ -21,15 +21,13 @@ import (
 // fieldTablePrefix marks every per-domain field table.
 const fieldTablePrefix = "field_"
 
-// miscDomain holds fields whose path has no dot (a top-level scalar).
-const miscDomain = "misc"
-
-// domainOf returns the top-level segment of a dotted path.
+// domainOf returns the top-level segment of a dotted path. 没有点号的路径
+// （顶层标量）返回空串，由 tableNameFor 映射到保留表。
 func domainOf(path string) string {
 	if index := strings.IndexByte(path, '.'); index > 0 {
 		return path[:index]
 	}
-	return miscDomain
+	return ""
 }
 
 // safeDomain turns a domain name into a table-name suffix that is safe to embed
@@ -44,14 +42,18 @@ func safeDomain(domain string) string {
 		}
 	}
 	if out.Len() == 0 {
-		return miscDomain
+		return ""
 	}
 	return out.String()
 }
 
-// tableFor returns the sub-table name for one domain.
-func tableFor(domain string) string {
-	return fieldTablePrefix + safeDomain(domain)
+// sortStrings sorts in place (tiny helper so callers need no import).
+func sortStrings(items []string) {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j] < items[j-1]; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
 }
 
 // fieldTableDDL is the shape every domain sub-table shares: one row per dotted
@@ -91,10 +93,16 @@ type tableQuerier interface {
 }
 
 func fieldTablesQuery(q tableQuerier) ([]string, error) {
+	// 排除目录表自身：它也叫 field_ 开头，但没有 path 列。
+	// 用「列名里有 path」判定，比维护一张排除名单更可靠。
 	rows, err := q.Query(
-		`SELECT name FROM sqlite_master
-		 WHERE type = 'table' AND name LIKE ? ESCAPE '\' ORDER BY name`,
-		fieldTablePrefix+`%`,
+		`SELECT name FROM sqlite_master m
+		 WHERE m.type = 'table'
+		   AND m.name LIKE ? ESCAPE '\'
+		   AND m.name <> ?
+		   AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) c WHERE c.name = 'path')
+		 ORDER BY name`,
+		fieldTablePrefix+`%`, fieldTableName,
 	)
 	if err != nil {
 		return nil, err

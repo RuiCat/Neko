@@ -4,6 +4,7 @@ package sqlite
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 
 	"github.com/RuiCat/Neko/neko/engine"
@@ -74,5 +75,73 @@ func TestRealScriptsProduceDomainTables(t *testing.T) {
 	// 通用表里不该有这些域的字段。
 	if n := rowsIn(t, store, "field_代谢"); n == 0 {
 		t.Fatal("field_代谢 是空的")
+	}
+}
+
+// TestTablesFollowScriptsNotWrites 是这次改动的核心断言：
+// 只 apply 脚本、一个实体都不建，域子表就该已经在库里。
+// 旧实现是「第一次写实体时惰性建表」，那样「有哪些表」取决于有没有人刚好
+// 写过那个字段——是运行时偶然，不是脚本声明的事实。
+func TestTablesFollowScriptsNotWrites(t *testing.T) {
+	store := newTestStore(t)
+
+	// 故意用一组脚本里不存在的域名，证明表名完全由数据推导。
+	store.AddTemplate("测试内核", map[string]any{
+		"甲域": map[string]any{"值": 1},
+		"乙域": map[string]any{"嵌套": map[string]any{"值": 2}},
+	})
+	if got := store.Count(); got != 0 {
+		t.Fatalf("还没有实体，Count() = %d", got)
+	}
+
+	got := tables(t, store)
+	want := []string{tableNameFor("甲域"), tableNameFor("乙域")}
+	sort.Strings(want)
+	if len(got) != len(want) {
+		t.Fatalf("只 apply 模板后的子表 = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("子表 = %v, want %v", got, want)
+		}
+	}
+
+	// 再加一个模板，新域的表要跟着出现。
+	store.AddTemplate("扩展内核", map[string]any{"丙域": map[string]any{"值": 3}})
+	got = tables(t, store)
+	found := false
+	for _, name := range got {
+		if name == tableNameFor("丙域") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("新模板的域没有建表：%v", got)
+	}
+}
+
+// TestDomainCatalogIsPersisted 验证域目录落库后能跨进程沿用。
+func TestDomainCatalogIsPersisted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "neko.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	store.AddTemplate("测试内核", map[string]any{"某域": map[string]any{"值": 1}})
+	if err := store.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer reopened.Close()
+	domains, err := domainTablesQuery(reopened.db.sql)
+	if err != nil {
+		t.Fatalf("read catalog: %v", err)
+	}
+	if table, ok := domains["某域"]; !ok || table != tableNameFor("某域") {
+		t.Fatalf("目录 = %v，缺少 某域", domains)
 	}
 }

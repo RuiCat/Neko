@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/RuiCat/Neko/neko/entity"
 )
@@ -54,9 +56,10 @@ func TestFieldsGoToDomainSubTables(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 
-	// 模板里只有两个域，所以只有两张子表——misc 表按需创建，不会凭空出现。
+	// 期望值从模板数据推导，不写死域名：模板摊平后有几个域，就该有几张表。
+	// 保留表（无域名的顶层标量）只在模板真有那种字段时才出现，这里没有。
 	got := tables(t, store)
-	want := []string{"field_睡眠", "field_代谢"}
+	want := []string{tableNameFor("代谢"), tableNameFor("睡眠")}
 	sort.Strings(want)
 	if len(got) != len(want) {
 		t.Fatalf("子表 = %v, want %v", got, want)
@@ -66,11 +69,11 @@ func TestFieldsGoToDomainSubTables(t *testing.T) {
 			t.Fatalf("子表 = %v, want %v", got, want)
 		}
 	}
-	if n := rowsIn(t, store, "field_代谢"); n != 2 {
-		t.Fatalf("field_代谢 行数 = %d, want 2", n)
+	if n := rowsIn(t, store, tableNameFor("代谢")); n != 2 {
+		t.Fatalf("代谢表行数 = %d, want 2", n)
 	}
-	if n := rowsIn(t, store, "field_睡眠"); n != 1 {
-		t.Fatalf("field_睡眠 行数 = %d, want 1", n)
+	if n := rowsIn(t, store, tableNameFor("睡眠")); n != 1 {
+		t.Fatalf("睡眠表行数 = %d, want 1", n)
 	}
 }
 
@@ -138,8 +141,8 @@ func TestDeleteRemovesRows(t *testing.T) {
 	if !store.Delete("猫猫") {
 		t.Fatal("delete 应返回 true")
 	}
-	if n := rowsIn(t, store, "field_代谢"); n != 0 {
-		t.Fatalf("删除后 field_代谢 仍有 %d 行", n)
+	if n := rowsIn(t, store, tableNameFor("代谢")); n != 0 {
+		t.Fatalf("删除后代谢表仍有 %d 行", n)
 	}
 	if store.Count() != 0 {
 		t.Fatalf("Count() = %d", store.Count())
@@ -175,27 +178,50 @@ func TestTemplateRoundTrip(t *testing.T) {
 }
 
 // TestSafeDomainEscapesSpecials 验证域名里的特殊字符不会拼出非法 DDL。
+// 断言的是「性质」而不是具体字符串：转义后只含安全字符、且不同域名不撞表。
 func TestSafeDomainEscapesSpecials(t *testing.T) {
-	cases := map[string]string{
-		"代谢":       "代谢",
-		"a-b":      "a_x002d_b",
-		`x"; DROP`: "x_x0022__x003b__x0020_DROP",
-		"":         "misc",
-	}
-	for in, want := range cases {
-		if got := safeDomain(in); got != want {
-			t.Fatalf("safeDomain(%q) = %q, want %q", in, got, want)
+	inputs := []string{"代谢", "a-b", `x"; DROP TABLE entity; --`, "with space", "a_b"}
+	seen := map[string]string{}
+	for _, in := range inputs {
+		escaped := safeDomain(in)
+		if escaped == "" {
+			t.Fatalf("safeDomain(%q) 为空", in)
+		}
+		if !isSafeIdentifier(escaped) {
+			t.Fatalf("safeDomain(%q) = %q 仍含不安全字符", in, escaped)
+		}
+		if in == "a-b" || in == "a_b" {
+			if previous, ok := seen[escaped]; ok && previous != in {
+				t.Fatalf("%q 与 %q 撞表：%q", previous, in, escaped)
+			}
+			seen[escaped] = in
 		}
 	}
-	if tableFor("代谢") != "field_代谢" {
-		t.Fatalf("tableFor = %q", tableFor("代谢"))
+	// 注入尝试必须无法闭合标识符。
+	if got := tableNameFor(`x"; DROP TABLE entity; --`); strings.ContainsAny(got, `"';-()`) {
+		t.Fatalf("注入域名生成了不安全表名: %q", got)
 	}
 	if domainOf("代谢.体温") != "代谢" {
 		t.Fatalf("domainOf = %q", domainOf("代谢.体温"))
 	}
-	if domainOf("体温") != miscDomain {
-		t.Fatalf("无点路径应归 misc, got %q", domainOf("体温"))
+	if domainOf("体温") != "" {
+		t.Fatalf("无点路径应返回空域名, got %q", domainOf("体温"))
 	}
+	if tableNameFor("") != reservedRootTable {
+		t.Fatalf("空域名应映射到保留表, got %q", tableNameFor(""))
+	}
+}
+
+// isSafeIdentifier reports whether every rune may appear in an unquoted
+// SQLite identifier.
+func isSafeIdentifier(text string) bool {
+	for _, r := range text {
+		if r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 var _ = sql.ErrNoRows
