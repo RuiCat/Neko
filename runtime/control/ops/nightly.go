@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/RuiCat/Neko/persona/expert"
+	"github.com/RuiCat/Neko/persona/memory"
 )
 
 // Nightly decays every expert context and expires candidates older than the
@@ -34,7 +34,7 @@ func Nightly(deps Deps, factor *float64) (map[string]any, error) {
 			total += removed
 		}
 	}
-	if err := expert.SaveSetFile(filepath.Join(deps.DataDir, "experts.json"), deps.Experts); err != nil {
+	if err := memory.SaveSetFile(filepath.Join(deps.DataDir, "experts.json"), deps.Experts); err != nil {
 		return nil, Internal("保存衰减结果失败: %s", err)
 	}
 	expired, err := deps.candidateStore().Expire(time.Now().Add(-deps.candidateTTL()))

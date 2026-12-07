@@ -19,10 +19,10 @@ import (
 	"github.com/RuiCat/Neko/neko/script"
 	"github.com/RuiCat/Neko/persona/blackboard"
 	"github.com/RuiCat/Neko/persona/compensation"
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
 	"github.com/RuiCat/Neko/persona/learn/mlp"
 	"github.com/RuiCat/Neko/persona/learn/samples"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/pipeline/repair"
 	"github.com/RuiCat/Neko/runtime/control/ops"
 	"github.com/RuiCat/Neko/runtime/emote"
@@ -85,7 +85,7 @@ type Runtime struct {
 	// plane's /boards routes read and write it.
 	SessionBoards *sessionboard.Store
 	// Experts is the per-entity family of expert pools.
-	Experts *expert.Set
+	Experts *memory.Set
 	// ExpertsPath is where the expert contexts are persisted.
 	ExpertsPath string
 	Assembler   *compensation.Assembler
@@ -201,9 +201,9 @@ func New(options Options) (*Runtime, error) {
 	if err := sessionBoards.Load(); err != nil {
 		log.Printf("astrbox: 加载会话黑板失败（按空黑板继续）: %v", err)
 	}
-	experts := expert.NewDefaultSet(expert.DEFAULT_CONTEXT_CAPACITY)
+	experts := memory.NewDefaultSet(memory.DEFAULT_CONTEXT_CAPACITY)
 	expertsPath := filepath.Join(options.DataDir, "experts.json")
-	if err := expert.LoadSetFile(expertsPath, experts); err != nil {
+	if err := memory.LoadSetFile(expertsPath, experts); err != nil {
 		log.Printf("astrbox: 恢复专家上下文失败: %v", err)
 	}
 	// 旧版本把桥接推送当成用户原话写进记忆，这些回声条目会在下一轮补偿包里
@@ -277,7 +277,7 @@ func (r *Runtime) SaveExperts() error {
 	if r.Experts == nil || r.ExpertsPath == "" {
 		return nil
 	}
-	return expert.SaveSetFile(r.ExpertsPath, r.Experts)
+	return memory.SaveSetFile(r.ExpertsPath, r.Experts)
 }
 
 // NewMCPServer wires the runtime into an MCP tool server, keeping the tool

@@ -1,8 +1,7 @@
-// recall.go is the bundled rule-based expert: it recalls the newest entries of
-// its own category and returns them as retrieved fragments. It is deliberately
-// simple; C5 allows replacing it with a trained expert behind the same
-// interface.
-package expert
+// recall.go is the bundled retrieval strategy: it returns the newest entries of
+// its own category as fragments. Deliberately simple — a smarter strategy (for
+// example vector recall) can replace it behind the same interface.
+package memory
 
 import (
 	"context"
@@ -14,6 +13,7 @@ import (
 const DEFAULT_RECALL_FRAGMENTS = 2
 
 // RecallExpert returns the newest entries of one memory category.
+// The name keeps "Expert" because the gate activates it by that id.
 type RecallExpert struct {
 	id  string
 	max int

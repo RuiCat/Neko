@@ -1,5 +1,5 @@
 // setPersistence_test.go pins the v2 round trip and the v1 backup migration.
-package expert
+package memory
 
 import (
 	"bytes"

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/RuiCat/Neko/persona/blackboard"
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/store/hardstate"
 	"github.com/RuiCat/Neko/store/journal"
 )
@@ -39,10 +39,10 @@ func testBoard(t *testing.T) *blackboard.Board {
 	return board
 }
 
-func testRegistry(t *testing.T) *expert.Set {
+func testRegistry(t *testing.T) *memory.Set {
 	t.Helper()
-	experts := expert.NewDefaultSet(4)
-	experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{
+	experts := memory.NewDefaultSet(4)
+	experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{
 		SnapshotID: "evt_20261102_0009",
 		Content:    "昨晚的约定",
 		Weight:     0.8,
@@ -90,9 +90,9 @@ func TestAssemblePropagatesGateError(t *testing.T) {
 }
 
 func TestAssembleCapsFragments(t *testing.T) {
-	experts := expert.NewDefaultSet(4)
-	experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{SnapshotID: "a", Content: "一", Weight: 1})
-	experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{SnapshotID: "b", Content: "二", Weight: 1})
+	experts := memory.NewDefaultSet(4)
+	experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{SnapshotID: "a", Content: "一", Weight: 1})
+	experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{SnapshotID: "b", Content: "二", Weight: 1})
 	assembler := NewAssembler(staticGate{active: []string{gate.EXPERT_EVENT}}, experts)
 	assembler.MaxFragments = 1
 	pkg, err := assembler.Assemble(context.Background(), Input{Entity: "猫猫", Board: testBoard(t)})
@@ -145,7 +145,7 @@ func clonePackage(pkg journal.Compensation) journal.Compensation {
 }
 
 func TestDedupeFragmentsKeepsHighestWeight(t *testing.T) {
-	fragments := dedupeFragments([]expert.Fragment{
+	fragments := dedupeFragments([]memory.Fragment{
 		{Content: "同一件事", SourceSnapshotID: "evt_1", Type: "retrieved", Weight: 0.5},
 		{Content: "同一件事", SourceSnapshotID: "evt_1", Type: "retrieved", Weight: 0.9},
 		{Content: "另一件事", SourceSnapshotID: "evt_2", Type: "retrieved", Weight: 0.6},
@@ -186,8 +186,8 @@ func TestAssembleKeepsEntityMemoriesSeparate(t *testing.T) {
 // reading session's own turn, while sibling sessions of the same entity can
 // recall it.
 func TestAssembleSkipsOwnSessionEntries(t *testing.T) {
-	experts := expert.NewDefaultSet(4)
-	experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{
+	experts := memory.NewDefaultSet(4)
+	experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{
 		SnapshotID: "evt_self", SessionID: "s-main", Content: "用户: 在吗 | 助手: 在的", Weight: 0.8,
 	})
 	assembler := NewAssembler(staticGate{active: []string{gate.EXPERT_EVENT}}, experts)

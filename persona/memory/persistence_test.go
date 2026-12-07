@@ -1,6 +1,6 @@
 // persistence_test.go pins the round-trip and the fail-loud contract for a
 // corrupt store.
-package expert
+package memory
 
 import (
 	"context"

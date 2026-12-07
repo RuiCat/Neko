@@ -1,7 +1,22 @@
-// Package expert defines the five memory-type experts and their isolated
-// contexts (C5). Experts only read the board and write their own context; they
-// never generate answers and never touch hard state.
-package expert
+// Package memory is the character memory subsystem: five memory categories
+// (关系/事件/自我/知识边界/表达偏好), each with its own bounded context, plus
+// recall, decay and persistence.
+//
+// It was formerly package expert and is kept under the same shape on purpose:
+// the memory categories are what the gate activates, so the data layer and the
+// recall layer stay one thing. A "memory entry" is what used to be called an
+// expert entry.
+//
+// Layers, from bottom up:
+//
+//	Context     one category's bounded working memory (evicts oldest, decays)
+//	Recall      reads the newest entries of one category as fragments
+//	Registry    one entity's five categories
+//	Set         many entities, one Registry each
+//	persistence snapshot / restore as experts.json (v2)
+//
+// Memory never generates answers and never touches hard state.
+package memory
 
 import (
 	"context"

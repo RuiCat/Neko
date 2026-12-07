@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/RuiCat/Neko/neko/observation"
-	"github.com/RuiCat/Neko/persona/expert"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/runtime/control/ops"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -243,7 +243,7 @@ func TestOpsTools(t *testing.T) {
 	fx.server.SetOpsDeps(ops.Deps{
 		Store:   fx.server.store,
 		Machine: fx.machine,
-		Experts: expert.NewDefaultSet(expert.DEFAULT_CONTEXT_CAPACITY),
+		Experts: memory.NewDefaultSet(memory.DEFAULT_CONTEXT_CAPACITY),
 		DataDir: fx.dataDir,
 	})
 	session, cancel := connect(t, fx.server)

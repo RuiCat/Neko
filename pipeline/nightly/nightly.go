@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/RuiCat/Neko/persona/expert"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/pipeline/annotations"
 	"github.com/RuiCat/Neko/pipeline/candidates"
 	"github.com/RuiCat/Neko/pipeline/referenceset"
@@ -169,8 +169,8 @@ func loadReferences(path string) []referenceset.Entry {
 // decayExperts loads, decays and saves the persisted expert contexts. The
 // report keeps one count per expert id, summed across the entity pools.
 func decayExperts(path string, factor float64) (map[string]int, error) {
-	set := expert.NewDefaultSet(expert.DEFAULT_CONTEXT_CAPACITY)
-	if err := expert.LoadSetFile(path, set); err != nil {
+	set := memory.NewDefaultSet(memory.DEFAULT_CONTEXT_CAPACITY)
+	if err := memory.LoadSetFile(path, set); err != nil {
 		return nil, err
 	}
 	perEntity := set.DecayAll(factor)
@@ -180,7 +180,7 @@ func decayExperts(path string, factor float64) (map[string]int, error) {
 			removed[id] += count
 		}
 	}
-	if err := expert.SaveSetFile(path, set); err != nil {
+	if err := memory.SaveSetFile(path, set); err != nil {
 		return nil, err
 	}
 	return removed, nil

@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/memory"
 )
 
 func TestTurnContextReturnsPackage(t *testing.T) {
@@ -55,10 +55,10 @@ func TestTurnContextRejectsMissingEntity(t *testing.T) {
 // turn's own memory out of its package while sibling data stays recallable.
 func TestTurnContextFiltersBySession(t *testing.T) {
 	env := newTestEnv(t, Options{})
-	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{
+	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{
 		SnapshotID: "evt_self", SessionID: "s-self", Content: "用户: 本会话 | 助手: 喵", Weight: 0.9,
 	})
-	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{
+	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{
 		SnapshotID: "evt_other", SessionID: "s-other", Content: "用户: 别的会话 | 助手: 喵", Weight: 0.9,
 	})
 	own := decodeBody(t, env.call(t, http.MethodGet, "/turn-context?entity=猫猫&session=s-self", nil))

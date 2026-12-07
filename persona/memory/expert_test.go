@@ -1,6 +1,6 @@
 // expert_test.go pins context bounds, decay, recall fragments and registry
 // ordering.
-package expert
+package memory
 
 import (
 	"context"

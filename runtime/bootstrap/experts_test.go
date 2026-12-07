@@ -6,15 +6,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/RuiCat/Neko/persona/expert"
+	"github.com/RuiCat/Neko/persona/memory"
 )
 
 func TestRuntimeLoadsAndPersistsExperts(t *testing.T) {
 	dataDir := t.TempDir()
 	path := filepath.Join(dataDir, "experts.json")
-	seed := expert.NewDefaultSet(8)
-	seed.Remember("猫猫", "事件记忆", expert.Entry{SnapshotID: "evt_seed", Content: "种子记忆", Weight: 0.8})
-	if err := expert.SaveSetFile(path, seed); err != nil {
+	seed := memory.NewDefaultSet(8)
+	seed.Remember("猫猫", "事件记忆", memory.Entry{SnapshotID: "evt_seed", Content: "种子记忆", Weight: 0.8})
+	if err := memory.SaveSetFile(path, seed); err != nil {
 		t.Fatal(err)
 	}
 	runtime, err := New(Options{DataDir: dataDir, ScriptsDir: t.TempDir()})
@@ -25,20 +25,20 @@ func TestRuntimeLoadsAndPersistsExperts(t *testing.T) {
 	if !ok {
 		t.Fatal("缺少事件专家")
 	}
-	fragments, err := loaded.Compensate(context.Background(), expert.Input{})
+	fragments, err := loaded.Compensate(context.Background(), memory.Input{})
 	if err != nil || len(fragments) != 1 || fragments[0].SourceSnapshotID != "evt_seed" {
 		t.Fatalf("未加载种子记忆：%v,%v", fragments, err)
 	}
-	runtime.Experts.Remember("猫猫", "事件记忆", expert.Entry{SnapshotID: "evt_new", Content: "新记忆", Weight: 0.9})
+	runtime.Experts.Remember("猫猫", "事件记忆", memory.Entry{SnapshotID: "evt_new", Content: "新记忆", Weight: 0.9})
 	if err := runtime.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reloaded := expert.NewDefaultSet(8)
-	if err := expert.LoadSetFile(path, reloaded); err != nil {
+	reloaded := memory.NewDefaultSet(8)
+	if err := memory.LoadSetFile(path, reloaded); err != nil {
 		t.Fatal(err)
 	}
 	recall, _ := reloaded.RegistryOf("猫猫").Get("事件记忆")
-	fragments, _ = recall.Compensate(context.Background(), expert.Input{})
+	fragments, _ = recall.Compensate(context.Background(), memory.Input{})
 	if len(fragments) != 2 {
 		t.Fatalf("Close 未持久化新记忆：%d 条", len(fragments))
 	}

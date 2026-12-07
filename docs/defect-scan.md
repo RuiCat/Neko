@@ -200,7 +200,7 @@
 | L19 | `runtime/chat/chat.go:154` | `json.Marshal` 错误被忽略，补偿包静默为空注入 prompt | 处理 Marshal 错误 |
 | L20 | `runtime/chat/chat.go:137` | 错误路径 journal 追加失败被忽略，turn 记录可能丢失 | 至少记日志/诊断 |
 | L21 | `neko/compile/ops.go:20` | `globals` 收集后从不读取，死代码（staticcheck SA4010） | 删除首循环与 `globals` |
-| L22 | `persona/expert/persistence.go:32-37` | 原子写无 `fsync`（掉电可能得到空文件） | `WriteFile` 后 `Sync()` |
+| L22 | `persona/memory/persistence.go:32-37` | 原子写无 `fsync`（掉电可能得到空文件） | `WriteFile` 后 `Sync()` |
 
 ---
 
