@@ -23,7 +23,7 @@ func TestResolverUsesPrincipals(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = config.Set(config.Default()) })
 
-	resolver := headerResolver()
+	resolver := headerResolver(nil)
 	header := http.Header{}
 	header.Set(nekomcp.HeaderKey, "panel-0123456789abcdefghij")
 	principal, err := resolver.Resolve(context.Background(), header)
@@ -51,7 +51,7 @@ func TestResolverRejectsUnknownKey(t *testing.T) {
 
 	header := http.Header{}
 	header.Set(nekomcp.HeaderKey, "没配过的")
-	if _, err := headerResolver().Resolve(context.Background(), header); err == nil {
+	if _, err := headerResolver(nil).Resolve(context.Background(), header); err == nil {
 		t.Fatal("未注册的 key 应被拒绝")
 	}
 }
@@ -68,12 +68,12 @@ func TestResolverFallsBackWithoutPrincipals(t *testing.T) {
 
 	header := http.Header{}
 	header.Set(nekomcp.HeaderKey, "single-token-0123456789abcdefghij")
-	if _, err := headerResolver().Resolve(context.Background(), header); err != nil {
+	if _, err := headerResolver(nil).Resolve(context.Background(), header); err != nil {
 		t.Fatalf("单 token 模式应通过: %v", err)
 	}
 	bad := http.Header{}
 	bad.Set(nekomcp.HeaderKey, "错的")
-	if _, err := headerResolver().Resolve(context.Background(), bad); err == nil {
+	if _, err := headerResolver(nil).Resolve(context.Background(), bad); err == nil {
 		t.Fatal("单 token 模式下错 key 应被拒绝")
 	}
 }

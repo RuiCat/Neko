@@ -29,6 +29,7 @@ var frozenTools = []string{
 	"fs_delete", "fs_list", "fs_read", "fs_write",
 	"gate_status", "gate_teach", "gate_train",
 	"inventory", "judge_run",
+	"key_create", "key_delete", "key_list", "key_rotate", "key_update",
 	"memory_forget", "memory_list", "memory_recall", "memory_save",
 	"neko_script_apply", "neko_script_list", "neko_script_read",
 	"neko_script_remove", "neko_script_validate", "neko_script_write",

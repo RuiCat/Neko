@@ -49,6 +49,7 @@ var commands = []subcommand{
 	{Name: "replay", Summary: "审计交互日志里的补偿包", Run: exitCode(replay.Run)},
 	{Name: "train", Summary: "门控模型训练", Run: exitCode(train.Run)},
 	{Name: "keygen", Summary: "生成随机凭据（别手写 token）", Run: cli.RunKeygen},
+	{Name: "key", Summary: "直接管理凭据库：add / list / disable / delete", Run: cli.RunKey},
 }
 
 // exitCode 把「返回退出码」的老式入口适配成 error。

@@ -213,56 +213,93 @@ func copyTemplates(cfg config.Config, global, own entity.Store) {
 //
 // 只在 http_token 非空时校验：单机/stdio 部署不配 token，不该被强制认证。
 // Peer 记成实体的名字而不是明钥——日志与 journal 里不该出现凭据。
-func headerResolver() nekomcp.Resolver {
-	return nekomcp.ResolverFunc(func(ctx context.Context, header http.Header) (nekomcp.Principal, error) {
-		principal, _ := nekomcp.HeaderPrincipal(ctx, header)
-		cfg := config.Current()
-		// 支持 Authorization: Bearer 与 X-Neko-Key 两种位置。
-		provided := nekomcp.TokenFromHeader(header)
+// KeyLookup 是按明文凭据查记录的能力（由 sqlite store 提供）。
+//
+// 抽成接口而不是直接依赖 *sqlite.Store：JSON 后端没有数据库，测试也想
+// 用一个内存实现代替。nil 表示没有可用的凭据表，退回配置文件模式。
+type KeyLookup interface {
+	LookupAPIKey(token string) (sqlite.APIKey, error)
+	TouchAPIKey(id string)
+}
 
-		// ① 配了 principals：key 必须在表里，权限按表来。
-		//    「不在表里就拒绝」比「不在表里就放行」安全——否则漏配一把
-		//    key 会变成万能钥匙。
+// headerResolver 把一次请求翻译成 Principal。
+//
+// **身份只来自凭据**：连接头里的 X-Neko-Entity 不再参与判定。
+// 之前的实现允许头覆盖 key 绑定的实体，等于给了调用方自己选库的权力——
+// 一把只读 key 只要改个头就能读到别人的实体，隔离形同虚设。
+//
+// 优先级：
+//  1. 数据库里有凭据 → 完全按记录来（entity / scopes / tools / admin）
+//  2. 数据库里没有该凭据 → 拒绝（不能让未知 key 落进配置文件模式）
+//  3. 库里一把凭据都没有（未初始化）→ 退回配置文件，兼容老部署
+func headerResolver(keys KeyLookup) nekomcp.Resolver {
+	return nekomcp.ResolverFunc(func(ctx context.Context, header http.Header) (nekomcp.Principal, error) {
+		provided := nekomcp.TokenFromHeader(header)
+		cfg := config.Current()
+
+		if keys != nil {
+			if provided == "" {
+				// 没带凭据：允许（stdio 单机、面板只读），但没有绑定也没有权限。
+				return nekomcp.Principal{}, nil
+			}
+			record, err := keys.LookupAPIKey(provided)
+			if err != nil {
+				if errors.Is(err, sqlite.ErrNoSuchKey) {
+					return nekomcp.Principal{}, fmt.Errorf("%w: 凭据不存在", nekomcp.ErrUnauthorized)
+				}
+				return nekomcp.Principal{}, fmt.Errorf("%w: 查询凭据失败: %v", nekomcp.ErrUnauthorized, err)
+			}
+			if !record.Enabled {
+				return nekomcp.Principal{}, fmt.Errorf("%w: 凭据已停用", nekomcp.ErrUnauthorized)
+			}
+			// 记录一次使用（失败不影响请求）。
+			go keys.TouchAPIKey(record.ID)
+			return nekomcp.Principal{
+				Peer:   firstNonEmpty(record.Name, record.Entity, record.ID),
+				Entity: cfg.ResolveEntity(record.Entity),
+				Scopes: record.Scopes,
+				Tools:  record.Tools,
+				Admin:  record.Admin,
+			}, nil
+		}
+
+		// ── 没有凭据表：退回配置文件（老部署） ──
+		principal, _ := nekomcp.HeaderPrincipal(ctx, header)
 		if len(cfg.Principals) > 0 {
 			if provided == "" {
-				// 没带 key：允许（stdio 单机、面板只读），但没有任何组权限。
 				return principal, nil
 			}
 			rule, found := cfg.PrincipalByKey(provided)
 			if !found {
-				// 包哨兵错误：让 HTTP 层判 401 而不是 500。
 				return nekomcp.Principal{}, fmt.Errorf("%w: key 未注册", nekomcp.ErrUnauthorized)
 			}
-			out := nekomcp.Principal{Peer: rule.Name, Scopes: rule.Scopes}
-			if out.Peer == "" {
-				out.Peer = rule.Entity
-			}
-			// 连接头指定的实体优先，其次才是这把 key 的默认实体。
-			// 两处都要过别名：配置里写 "maomao"，客户端也发 "maomao"。
-			if principal.Entity != "" {
-				out.Entity = cfg.ResolveEntity(principal.Entity)
-			} else {
-				out.Entity = cfg.ResolveEntity(rule.Entity)
-			}
-			return out, nil
+			// 同样忽略头里的实体，只用配置里的绑定。
+			return nekomcp.Principal{
+				Peer:   firstNonEmpty(rule.Name, rule.Entity),
+				Entity: cfg.ResolveEntity(rule.Entity),
+				Scopes: rule.Scopes,
+			}, nil
 		}
-
-		// ② 没配 principals：退回单 token 模式（历史行为）。
 		if token := strings.TrimSpace(cfg.HttpToken); token != "" {
 			if provided == "" {
-				// 没带 key 的连接不拒绝：它只是没绑定实体，走并集视图。
 				return principal, nil
 			}
 			if provided != token {
 				return nekomcp.Principal{}, fmt.Errorf("%w: key 不匹配", nekomcp.ErrUnauthorized)
 			}
 			principal.Entity = cfg.ResolveEntity(principal.Entity)
-			// 别把明钥留在 Principal 里。
-			principal.Peer = principal.Entity
-			if principal.Peer == "" {
-				principal.Peer = "token"
-			}
+			principal.Peer = firstNonEmpty(principal.Entity, "token")
 		}
 		return principal, nil
 	})
+}
+
+// firstNonEmpty 返回第一个非空值。
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
