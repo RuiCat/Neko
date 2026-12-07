@@ -59,8 +59,44 @@ func (f *FS) ReadFile(name string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// WriteFile implements vfs.FS.
+// WriteFile implements vfs.FS. Atomicity comes from temp+rename: a reader never
+// sees a half-written file, and a crash leaves the old content in place.
 func (f *FS) WriteFile(name string, data []byte, opts vfs.WriteOptions) error {
+	path, err := f.resolve(name)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if opts.CreateParents {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+// AppendFile implements vfs.FS.
+func (f *FS) AppendFile(name string, data []byte, opts vfs.WriteOptions) error {
 	path, err := f.resolve(name)
 	if err != nil {
 		return err
@@ -70,7 +106,15 @@ func (f *FS) WriteFile(name string, data []byte, opts vfs.WriteOptions) error {
 			return err
 		}
 	}
-	return os.WriteFile(path, data, 0o644)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // Remove implements vfs.FS. A missing file is not an error.

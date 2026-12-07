@@ -5,6 +5,7 @@ package engine
 
 import (
 	"github.com/RuiCat/Neko/neko/entity"
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // Machine is everything the runtime, the script registry and the flow layer
@@ -37,7 +38,10 @@ type Machine interface {
 
 	// Wiring
 	SetFuncCaller(caller FuncCaller)
-	SetDecisionLog(path string)
+	// SetDecisionLog points decision persistence at path within fs. A nil fs
+	// disables it; the log is written through the same file-system interface as
+	// everything else.
+	SetDecisionLog(fs vfs.FS, path string)
 }
 
 // BoundsInvalidator drops the numeric clamp cache. Separate because a database

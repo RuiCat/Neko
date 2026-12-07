@@ -2,27 +2,29 @@ package engine
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // StateLogger appends tick results to daily JSONL files and prunes old ones.
+// Everything goes through vfs.FS, so the log can live on disk or in a database.
 type StateLogger struct {
 	mu       sync.Mutex
+	fs       vfs.FS
 	dir      string
 	keepDays int
 }
 
-// NewStateLogger creates a logger rooted at dir (usually <dataDir>/logs).
-func NewStateLogger(dir string, keepDays int) *StateLogger {
+// NewStateLogger creates a logger rooted at dir within fs.
+func NewStateLogger(fs vfs.FS, dir string, keepDays int) *StateLogger {
 	if keepDays <= 0 {
 		keepDays = 7
 	}
-	return &StateLogger{dir: dir, keepDays: keepDays}
+	return &StateLogger{fs: fs, dir: dir, keepDays: keepDays}
 }
 
 // Log appends one tick result as a JSON line. snapshots (entity id → key
@@ -45,16 +47,10 @@ func (l *StateLogger) Log(result TickResult, scope string, snapshots map[string]
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err := os.MkdirAll(l.dir, 0o755); err != nil {
-		return err
-	}
-	path := filepath.Join(l.dir, "state_"+time.Now().Format("2006-01-02")+".log")
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	if _, err := file.Write(append(raw, '\n')); err != nil {
+	path := l.dir + "/state_" + time.Now().Format("2006-01-02") + ".log"
+	if err := l.fs.AppendFile(path, append(raw, '\n'), vfs.WriteOptions{
+		Author: "engine", CreateParents: true,
+	}); err != nil {
 		return err
 	}
 	l.pruneLocked()
@@ -62,14 +58,14 @@ func (l *StateLogger) Log(result TickResult, scope string, snapshots map[string]
 }
 
 func (l *StateLogger) pruneLocked() {
-	entries, err := os.ReadDir(l.dir)
+	entries, err := l.fs.List(l.dir)
 	if err != nil {
 		return
 	}
 	cutoff := time.Now().AddDate(0, 0, -l.keepDays)
 	var stale []string
 	for _, entry := range entries {
-		name := entry.Name()
+		name := entry.Name
 		if entry.IsDir() || !strings.HasPrefix(name, "state_") || !strings.HasSuffix(name, ".log") {
 			continue
 		}
@@ -79,11 +75,11 @@ func (l *StateLogger) pruneLocked() {
 			continue
 		}
 		if date.Before(cutoff) {
-			stale = append(stale, filepath.Join(l.dir, name))
+			stale = append(stale, l.dir+"/"+name)
 		}
 	}
 	sort.Strings(stale)
 	for _, path := range stale {
-		_ = os.Remove(path)
+		_ = l.fs.Remove(path)
 	}
 }

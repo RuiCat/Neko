@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/RuiCat/Neko/neko/entity"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 func TestResolveConflictLogsAndBackfills(t *testing.T) {
@@ -25,7 +27,7 @@ func TestResolveConflictLogsAndBackfills(t *testing.T) {
 	}
 	machine := New(store)
 	decisionPath := filepath.Join(dir, "llm_decisions.json")
-	machine.SetDecisionLog(decisionPath)
+	machine.SetDecisionLog(osfs.New(filepath.Dir(decisionPath)), filepath.Base(decisionPath))
 
 	empty := ""
 	machine.AddRule(Rule{

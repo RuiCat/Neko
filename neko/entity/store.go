@@ -2,22 +2,28 @@ package entity
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/vfs"
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 // MemStore is the in-memory implementation of Store, backed by JSON files
 // under dataDir. A database backend implements the same Store interface.
 type MemStore struct {
-	mu        sync.RWMutex
-	dataDir   string
+	mu sync.RWMutex
+	// fs is the scope the store reads and writes under. Everything that used to
+	// be filepath.Join(dataDir, ...) is now a scope-relative path, so the same
+	// code runs on the host file system or on a database-backed tree.
+	fs        vfs.FS
 	templates map[string]map[string]any
 	parents   map[string][]string
 	entities  map[string]*Entity
@@ -31,11 +37,17 @@ type MemStore struct {
 	onCreate func(entity *Entity)
 }
 
-// NewStore creates a store rooted at dataDir.
-func NewStore(dataDir string) *MemStore {
+// NewStore creates an in-memory store rooted at dataDir on the host file system.
+func NewStore(dataDir string) *MemStore { return NewStoreWithFS(osfs.New(dataDir)) }
+
+// NewStoreWithFS creates an in-memory store over an arbitrary file-system
+// implementation. A database backend passes its own tree here; nothing else in
+// this package touches the host file system directly.
+func NewStoreWithFS(fs vfs.FS) *MemStore {
 	return &MemStore{
-		dataDir: dataDir, templates: map[string]map[string]any{},
-		parents: map[string][]string{}, entities: map[string]*Entity{}, order: map[string][]string{},
+		fs:        fs,
+		templates: map[string]map[string]any{},
+		parents:   map[string][]string{}, entities: map[string]*Entity{}, order: map[string][]string{},
 	}
 }
 
@@ -57,33 +69,33 @@ func (s *MemStore) Load() error {
 }
 
 func (s *MemStore) loadTemplatesLocked() error {
-	dir := filepath.Join(s.dataDir, "templates")
-	entries, err := os.ReadDir(dir)
+	const dir = "templates"
+	entries, err := s.fs.List(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name, ".json") {
 			continue
 		}
-		if strings.HasSuffix(entry.Name(), ".parents.json") {
-			s.loadParentsFileLocked(filepath.Join(dir, entry.Name()))
+		if strings.HasSuffix(entry.Name, ".parents.json") {
+			s.loadParentsFileLocked(dir + "/" + entry.Name)
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		raw, err := s.fs.ReadFile(dir + "/" + entry.Name)
 		if err != nil {
-			log.Printf("entity: 读取模板 %s 失败，已跳过: %v", entry.Name(), err)
+			log.Printf("entity: 读取模板 %s 失败，已跳过: %v", entry.Name, err)
 			continue
 		}
 		var data map[string]any
 		if err := json.Unmarshal(raw, &data); err != nil {
-			log.Printf("entity: 模板 %s 解析失败，已跳过: %v", entry.Name(), err)
+			log.Printf("entity: 模板 %s 解析失败，已跳过: %v", entry.Name, err)
 			continue
 		}
-		name := strings.TrimSuffix(entry.Name(), ".json")
+		name := strings.TrimSuffix(entry.Name, ".json")
 		s.templates[strings.ReplaceAll(name, "_", ":")] = data
 	}
 	return nil
@@ -91,38 +103,44 @@ func (s *MemStore) loadTemplatesLocked() error {
 
 // loadParentsFileLocked reads one templates/<name>.parents.json sidecar.
 func (s *MemStore) loadParentsFileLocked(path string) {
-	raw, err := os.ReadFile(path)
+	raw, err := s.fs.ReadFile(path)
 	if err != nil {
 		return
 	}
 	var parents []string
 	if err := json.Unmarshal(raw, &parents); err != nil {
-		log.Printf("entity: 模板父列表 %s 解析失败，已跳过: %v", filepath.Base(path), err)
+		log.Printf("entity: 模板父列表 %s 解析失败，已跳过: %v", path, err)
 		return
 	}
 	if len(parents) == 0 {
 		return
 	}
-	name := strings.TrimSuffix(filepath.Base(path), ".parents.json")
+	name := strings.TrimSuffix(pathBase(path), ".parents.json")
 	s.parents[strings.ReplaceAll(name, "_", ":")] = parents
 }
 
 func (s *MemStore) loadEntitiesLocked() error {
-	if err := s.loadEntitiesFileLocked(filepath.Join(s.dataDir, "entities.json")); err != nil {
+	if err := s.loadEntitiesFileLocked("entities.json"); err != nil {
 		return err
 	}
 	return s.loadEntitiesFileLocked(s.userEntitiesPath())
 }
 
 // userEntitiesPath is the local-only 角色基础 entity store.
-func (s *MemStore) userEntitiesPath() string {
-	return filepath.Join(s.dataDir, "user", "entities.json")
+func (s *MemStore) userEntitiesPath() string { return "user/entities.json" }
+
+// pathBase returns the last segment of a '/'-separated path.
+func pathBase(path string) string {
+	if index := strings.LastIndex(path, "/"); index >= 0 {
+		return path[index+1:]
+	}
+	return path
 }
 
 func (s *MemStore) loadEntitiesFileLocked(path string) error {
-	raw, err := os.ReadFile(path)
+	raw, err := s.fs.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err
@@ -217,8 +235,8 @@ func (s *MemStore) saveLocked() error {
 		}
 	}
 	// Marshal both files before writing either, so a serialization failure can
-	// no longer leave only the public half updated. Cross-file atomicity still
-	// relies on the per-file temp+rename write in atomicWrite.
+	// no longer leave only the public half updated. Each write is atomic on its
+	// own (vfs.WriteFile contract); cross-file atomicity is not attempted.
 	publicRaw, err := marshalEntitiesFile(public)
 	if err != nil {
 		return err
@@ -227,10 +245,10 @@ func (s *MemStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := atomicWrite(filepath.Join(s.dataDir, "entities.json"), publicRaw); err != nil {
+	if err := s.fs.WriteFile("entities.json", publicRaw, vfs.WriteOptions{Author: "entity"}); err != nil {
 		return err
 	}
-	return atomicWrite(s.userEntitiesPath(), userRaw)
+	return s.fs.WriteFile(s.userEntitiesPath(), userRaw, vfs.WriteOptions{Author: "entity", CreateParents: true})
 }
 
 // marshalEntitiesFile renders one entities file payload as indented JSON.
@@ -243,7 +261,7 @@ func marshalEntitiesFile(entities map[string]any) ([]byte, error) {
 func (s *MemStore) MigrateUserEntities() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := os.Stat(s.userEntitiesPath()); err == nil {
+	if _, err := s.fs.Stat(s.userEntitiesPath()); err == nil {
 		return nil
 	}
 	hasRole := false
@@ -257,36 +275,6 @@ func (s *MemStore) MigrateUserEntities() error {
 		return nil
 	}
 	return s.saveLocked()
-}
-
-func atomicWrite(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 // GetTemplate returns a deep copy of a template.
@@ -341,7 +329,7 @@ func (s *MemStore) SaveTemplateFile(typeName string) error {
 		return err
 	}
 	name := strings.ReplaceAll(typeName, ":", "_")
-	if err := atomicWrite(filepath.Join(s.dataDir, "templates", name+".json"), raw); err != nil {
+	if err := s.fs.WriteFile("templates/"+name+".json", raw, vfs.WriteOptions{Author: "entity", CreateParents: true}); err != nil {
 		return err
 	}
 	return s.saveParentsFile(typeName)
@@ -350,14 +338,11 @@ func (s *MemStore) SaveTemplateFile(typeName string) error {
 // DeleteTemplateFile removes templates/<name>.json and its parents sidecar.
 func (s *MemStore) DeleteTemplateFile(typeName string) error {
 	name := strings.ReplaceAll(typeName, ":", "_")
-	err := os.Remove(filepath.Join(s.dataDir, "templates", name+".json"))
-	if err != nil && !os.IsNotExist(err) {
+	// Remove 是幂等的（缺文件不报错），所以两步都不用先探。
+	if err := s.fs.Remove("templates/" + name + ".json"); err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(s.dataDir, "templates", name+".parents.json")); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return s.fs.Remove("templates/" + name + ".parents.json")
 }
 
 // RemoveTemplate deletes a template, its parents record and reports whether it
@@ -619,3 +604,7 @@ func (s *MemStore) OnCreate() func(*Entity) {
 	defer s.mu.RUnlock()
 	return s.onCreate
 }
+
+// FileSystem exposes the file-system scope this store reads and writes under, so
+// the runtime can put its logs on the same tree instead of reaching for disk.
+func (s *MemStore) FileSystem() vfs.FS { return s.fs }

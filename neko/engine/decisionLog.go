@@ -2,26 +2,31 @@ package engine
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
 	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // SetDecisionLog enables persistence of arbitration decisions (JSON array).
-func (m *StateMachine) SetDecisionLog(path string) {
+// path resolves within fs; a nil fs disables persistence, matching the
+// historical behaviour of never calling this setter.
+func (m *StateMachine) SetDecisionLog(fs vfs.FS, path string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.decisionFS = fs
 	m.decisionPath = path
 }
 
 // logDecision appends one decision record to llm_decisions.json. Called with
 // m.mu held.
 func (m *StateMachine) logDecision(conflict Conflict, target map[string]any, reason string) error {
+	if m.decisionFS == nil || m.decisionPath == "" {
+		return nil
+	}
 	records := []map[string]any{}
-	if raw, err := os.ReadFile(m.decisionPath); err == nil {
+	if raw, err := m.decisionFS.ReadFile(m.decisionPath); err == nil {
 		_ = json.Unmarshal(raw, &records)
 	}
 	records = append(records, map[string]any{
@@ -38,14 +43,9 @@ func (m *StateMachine) logDecision(conflict Conflict, target map[string]any, rea
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(m.decisionPath), 0o755); err != nil {
-		return err
-	}
-	tmp := m.decisionPath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, m.decisionPath)
+	return m.decisionFS.WriteFile(m.decisionPath, raw, vfs.WriteOptions{
+		Author: "engine", CreateParents: true,
+	})
 }
 
 // backfillRuleLocked turns a resolved decision into a high-priority learned

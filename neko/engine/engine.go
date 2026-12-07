@@ -18,6 +18,7 @@ import (
 
 	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/neko/entity"
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // Tick budgets, mirroring Python's MAX_RULE_EVAL / MAX_TRANSITIONS.
@@ -55,11 +56,14 @@ type StateMachine struct {
 	rules            []Rule
 	pendingConflicts map[string]Conflict
 	decisionPath     string
-	tickResult       *TickResult
-	tickTracker      map[string]map[string]targetWrite
-	currentRule      string
-	funcCaller       FuncCaller
-	callMu           sync.RWMutex
+	// decisionFS is where decisionPath resolves; nil means decisions are not
+	// persisted (SetDecisionLog was never called).
+	decisionFS  vfs.FS
+	tickResult  *TickResult
+	tickTracker map[string]map[string]targetWrite
+	currentRule string
+	funcCaller  FuncCaller
+	callMu      sync.RWMutex
 	// bounds caches the min/max annotation lookup for (type, path) used by
 	// clampValue, which runs on every numeric write. Cleared by InvalidateBounds
 	// whenever templates or rules change (registry apply/remove).

@@ -118,7 +118,7 @@ func New(options Options) (*Runtime, error) {
 		log.Printf("astrbox: 拆分用户实体失败: %v", err)
 	}
 	machine := engine.New(store)
-	machine.SetDecisionLog(filepath.Join(options.DataDir, "llm_decisions.json"))
+	machine.SetDecisionLog(store.FileSystem(), "llm_decisions.json")
 	funcs := function.New(store)
 	eventSystem := events.NewSystem(store, funcs)
 	machine.SetFuncCaller(funcs)
@@ -239,7 +239,7 @@ func New(options Options) (*Runtime, error) {
 		Events:          eventSystem,
 		Registry:        reg,
 		Diagnostics:     diagStore,
-		StateLogger:     engine.NewStateLogger(filepath.Join(options.DataDir, "logs"), 7),
+		StateLogger:     engine.NewStateLogger(store.FileSystem(), "logs", 7),
 		Journal:         journalWriter,
 		JournalSequence: sequence,
 		HardState:       hardstate.DefaultSchema(),
