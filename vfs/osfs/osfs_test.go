@@ -1,0 +1,148 @@
+// osfs 的契约测试：这组用例同时是 vfs.FS 的行为规范，
+// 数据库后端实现 vfs.FS 时应当能跑同一组（把 New 换成 DB 工厂）。
+package osfs
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/RuiCat/Neko/vfs"
+)
+
+func newTestFS(t *testing.T) (vfs.FS, string) {
+	t.Helper()
+	dir := t.TempDir()
+	return New(dir), dir
+}
+
+func TestWriteReadRoundTrip(t *testing.T) {
+	f, _ := newTestFS(t)
+	if err := f.WriteFile("scripts/a.neko", []byte("内容"), vfs.WriteOptions{CreateParents: true}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	raw, err := f.ReadFile("scripts/a.neko")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(raw) != "内容" {
+		t.Fatalf("content = %q", raw)
+	}
+}
+
+func TestAbsoluteAndRelativeAreTheSame(t *testing.T) {
+	f, _ := newTestFS(t)
+	if err := f.WriteFile("x.txt", []byte("v"), vfs.WriteOptions{}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	for _, name := range []string{"x.txt", "/x.txt", "./x.txt"} {
+		raw, err := f.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %q: %v", name, err)
+		}
+		if string(raw) != "v" {
+			t.Fatalf("read %q = %q", name, raw)
+		}
+	}
+}
+
+func TestDotDotIsRejected(t *testing.T) {
+	f, _ := newTestFS(t)
+	for _, name := range []string{"../outside", "a/../../b", "a/../.."} {
+		if _, err := f.ReadFile(name); !errors.Is(err, vfs.ErrInvalidPath) {
+			t.Fatalf("%q 应被拒绝为非法路径，得到 %v", name, err)
+		}
+		if err := f.WriteFile(name, []byte("x"), vfs.WriteOptions{}); !errors.Is(err, vfs.ErrInvalidPath) {
+			t.Fatalf("写 %q 应被拒绝，得到 %v", name, err)
+		}
+	}
+}
+
+func TestMissingFileWrapsNotExist(t *testing.T) {
+	f, _ := newTestFS(t)
+	if _, err := f.ReadFile("nope.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("读缺失文件应包 fs.ErrNotExist，得到 %v", err)
+	}
+	if _, err := f.Stat("nope.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Stat 缺失文件应包 fs.ErrNotExist，得到 %v", err)
+	}
+	if _, err := f.List("nope"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("List 缺失目录应包 fs.ErrNotExist，得到 %v", err)
+	}
+}
+
+func TestRemoveIsIdempotent(t *testing.T) {
+	f, _ := newTestFS(t)
+	if err := f.Remove("never-existed.txt"); err != nil {
+		t.Fatalf("删除不存在的文件不应报错，得到 %v", err)
+	}
+	if err := f.WriteFile("y.txt", []byte("v"), vfs.WriteOptions{}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := f.Remove("y.txt"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := f.ReadFile("y.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("删除后应读不到，得到 %v", err)
+	}
+}
+
+func TestListIsSortedAndDirectOnly(t *testing.T) {
+	f, _ := newTestFS(t)
+	for _, name := range []string{"b.txt", "a.txt", "c/d.txt"} {
+		if err := f.WriteFile(name, []byte("v"), vfs.WriteOptions{CreateParents: true}); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	entries, err := f.List(".")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	want := "a.txt,b.txt,c"
+	if strings.Join(names, ",") != want {
+		t.Fatalf("list = %v, want %s（按名排序且只列一级）", names, want)
+	}
+	for _, entry := range entries {
+		if entry.Name == "c" && !entry.IsDir() {
+			t.Fatal("c 应是目录")
+		}
+	}
+}
+
+func TestMkdirAllAndStat(t *testing.T) {
+	f, root := newTestFS(t)
+	if err := f.MkdirAll("deep/nested/dir"); err != nil {
+		t.Fatalf("mkdirall: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "deep/nested/dir")); err != nil || !info.IsDir() {
+		t.Fatalf("磁盘上应存在目录: %v", err)
+	}
+	info, err := f.Stat("deep")
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if !info.IsDir() || info.Name != "deep" {
+		t.Fatalf("stat = %+v", info)
+	}
+}
+
+func TestWriteReplacesContent(t *testing.T) {
+	f, _ := newTestFS(t)
+	if err := f.WriteFile("z.txt", []byte("long content"), vfs.WriteOptions{}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := f.WriteFile("z.txt", []byte("短"), vfs.WriteOptions{}); err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+	raw, _ := f.ReadFile("z.txt")
+	if string(raw) != "短" {
+		t.Fatalf("重写应完全替换内容，得到 %q", raw)
+	}
+}
