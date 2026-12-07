@@ -22,6 +22,9 @@ scripts/*.tmp
 # 私有内容（猫猫/梦梦 等角色数据，不进版本库）
 /private/
 
+# 派生注册表：从 scripts/**/*.neko 自动重建，不进版本库（否则每次 replay 都产生 diff）
+/scripts/scripts.json
+
 # runtime data (local-only; registry bootstraps from scripts/ when absent)
 /legacy/
 /data/entities.json
