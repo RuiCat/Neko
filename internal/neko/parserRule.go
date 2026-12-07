@@ -232,6 +232,14 @@ func findActionBrace(text string, start int) int {
 			continue
 		}
 		if ch == '{' {
+			// `{e}` 是本体占位符，什么时候都不是动作块的起点。
+			// 以前只跳过行首的 `{e}`，于是 `点位可去({e}.行动.目标) == false {`
+			// 会把 `(` 后面的 `{` 当成动作块，条件被静默截成 `点位可去(`——
+			// 规则照常注册、条件恒假，什么都不报。
+			if j+2 < n && rs[j+1] == 'e' && rs[j+2] == '}' {
+				j += 3
+				continue
+			}
 			before := strings.TrimSpace(string(rs[start:j]))
 			if before == "" || strings.HasSuffix(before, " in") || before == "in" {
 				depth := 1

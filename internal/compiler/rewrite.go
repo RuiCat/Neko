@@ -139,6 +139,12 @@ func RewriteCondition(cond string, subjects []neko.Subject) (string, []string) {
 		return "{e}", extraWhen
 	}
 	if strings.HasPrefix(text, "$.") {
+		// 单主体条件下，右侧的 `$.` 同样是本体引用（`$.紧迫度 >= $.判定阈值.x`），
+		// 只替换第一个会让右侧残留 `$.`，求值恒假——acBreakUrgent 就这样静默失效了很久。
+		// 多主体（$1/$2）保持原样，右侧由调用方按 binding 解析。
+		if !multi {
+			return strings.ReplaceAll(text, "$.", "{e}."), extraWhen
+		}
 		return strings.Replace(text, "$.", "{e}.", 1), extraWhen
 	}
 	if text == "$" {
