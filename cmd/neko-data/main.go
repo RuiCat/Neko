@@ -15,7 +15,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "用法: neko-data [-data-dir data] [-scripts-dir scripts] [-config path] <audit|create|delete|validate|apply> [子参数]")
+	fmt.Fprintln(os.Stderr, "用法: neko-data [-data-dir data] [-scripts-dir scripts] [-config path] [-store json|sqlite] <audit|create|delete|validate|apply> [子参数]")
 	os.Exit(2)
 }
 
@@ -24,6 +24,7 @@ func main() {
 	dataDir := fs.String("data-dir", "data", "数据目录")
 	scriptsDir := fs.String("scripts-dir", "scripts", "脚本目录")
 	configPath := fs.String("config", "", "配置 JSON（可空）")
+	storeKind := fs.String("store", "", "存储后端：json（默认）或 sqlite")
 	_ = fs.Parse(os.Args[1:])
 	args := fs.Args()
 	if len(args) == 0 {
@@ -32,6 +33,7 @@ func main() {
 
 	runtime, err := bootstrap.New(bootstrap.Options{
 		DataDir:    *dataDir,
+		StoreKind:  *storeKind,
 		ScriptsDir: *scriptsDir,
 		ConfigPath: *configPath,
 	})
