@@ -49,13 +49,15 @@ func (s *Server) addInventoryTool(server *mcp.Server) {
 		Name:        "inventory",
 		Description: "查看实体/模板/规则/脚本的库存统计。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args inventoryArgs) (*mcp.CallToolResult, any, error) {
-		entities := make([]map[string]any, 0, s.store.Count())
-		for _, ent := range s.store.ListAll() {
+		// 库存统计按这次调用的视图算：绑定连接只统计自己 + 全局库。
+		store := s.resolveStore(ctx)
+		entities := make([]map[string]any, 0, store.Count())
+		for _, ent := range store.ListAll() {
 			entities = append(entities, map[string]any{"id": ent.ID, "type": ent.Type})
 		}
 		return jsonResult(map[string]any{
-			"entities": entities, "entity_count": s.store.Count(),
-			"templates": s.store.ListTemplates(), "template_count": len(s.store.ListTemplates()),
+			"entities": entities, "entity_count": store.Count(),
+			"templates": store.ListTemplates(), "template_count": len(store.ListTemplates()),
 			"rules": s.machine.Rules(), "rule_count": len(s.machine.Rules()),
 			"scripts": s.registry.List(), "script_count": len(s.registry.List()),
 		})

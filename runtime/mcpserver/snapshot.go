@@ -54,7 +54,7 @@ func (s *Server) addStatsTool(server *mcp.Server) {
 		payload := map[string]any{
 			"entities": len(entities), "entity_types": typeRows,
 			"rules": len(rules), "rules_enabled": enabled, "rule_priorities": priorityRows,
-			"templates": len(s.store.ListTemplates()), "scripts": len(s.registry.List()),
+			"templates": len(s.resolveStore(ctx).ListTemplates()), "scripts": len(s.registry.List()),
 		}
 		if s.diagnostics != nil {
 			payload["diagnostics"] = s.diagnostics.Summary(diagnostics.Filter{})
