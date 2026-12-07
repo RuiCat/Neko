@@ -15,7 +15,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
-	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
 	"github.com/RuiCat/Neko/runtime/push"
 	"github.com/RuiCat/Neko/store/sqlite"
@@ -70,32 +69,21 @@ func Serve(options ServeOptions) error {
 
 	ctx := context.Background()
 	if strings.EqualFold(options.Transport, "http") {
-		// 对外监听必须配了某种凭据：单 token 或 principals 表都算。
-		// 只看 http_token 的话，只用 principals 的部署会被误拦。
-		if !isLoopbackAddr(options.Addr) && !runtime.Config.HasAuth() {
-			return fmt.Errorf("拒绝在非回环地址 %s 上无凭据启动 HTTP；请配置 http_token 或 principals，或绑定 127.0.0.1", options.Addr)
+		// 对外监听必须有凭据。凭据只有一处来源：数据库的 api_key 表。
+		if !isLoopbackAddr(options.Addr) && !hasAnyKey(runtime.Keys) {
+			return fmt.Errorf("拒绝在非回环地址 %s 上无凭据启动 HTTP；"+
+				"先用 `neko-mcp key add -name 名字 -admin` 建一把，或绑定 127.0.0.1", options.Addr)
 		}
 		var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 			return server.MCPServer()
 		}, nil)
-		switch {
-		// 优先看凭据库：库里只要有一条，就完全按库来——
-		// 配置文件里的 principals 不再参与，避免「两套凭据并存、谁也说不清」。
-		case runtime.Keys != nil && hasAnyKey(runtime.Keys):
+		// 认证据只有一条路：查凭据库。库里一把都没有时是无鉴权模式
+		// （上面已经拒绝了「非回环 + 无凭据」的组合，所以这只可能是本机）。
+		if hasAnyKey(runtime.Keys) {
 			handler = BearerAuthFromDB(handler, runtime.Keys)
 			log.Printf("astrbox: HTTP 按凭据库鉴权（Bearer）")
-		case runtime.Config.HttpToken != "":
-			handler = TokenMiddleware(handler, runtime.Config.HttpToken)
-		case len(runtime.Config.Principals) > 0:
-			// 用 SDK 官方的 Bearer 中间件，而不是手写比对：
-			//   · 它按标准返回 401 + WWW-Authenticate
-			//   · 它用 errors.Is(err, auth.ErrInvalidToken) 区分「凭据错」与
-			//     「服务端错」——自己写很容易全判成 500，让客户端反复重试
-			//   · 它把 TokenInfo 放进请求 ctx，会话劫持防护也依赖它
-			handler = BearerAuth(handler, runtime.Config)
-			log.Printf("astrbox: HTTP 按 principals 表鉴权（%d 把 key，Bearer）", len(runtime.Config.Principals))
-		default:
-			log.Printf("astrbox: 警告：HTTP 无鉴权，仅建议本机使用")
+		} else {
+			log.Printf("astrbox: 警告：HTTP 无鉴权（库里没有凭据），仅建议本机使用")
 		}
 		wsPath := options.WSPath
 		if wsPath == "" {
@@ -104,7 +92,7 @@ func Serve(options ServeOptions) error {
 		// MCP 与 WS 挂在同一个 mux 上：一个端口，两种协议。
 		mux := http.NewServeMux()
 		mux.Handle("/", handler)
-		mux.Handle(wsPath, pusher.Handler(runtime.Config.HttpToken))
+		mux.Handle(wsPath, pusher.Handler(""))
 		scheme := "http"
 		if options.CertFile != "" && options.KeyFile != "" {
 			scheme = "https"
@@ -182,32 +170,12 @@ func isLoopbackAddr(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// TokenMiddleware 校验 X-Auth-Token 或 Authorization: Bearer。
-func TokenMiddleware(next http.Handler, token string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		provided := strings.TrimSpace(r.Header.Get("X-Auth-Token"))
-		if provided == "" {
-			if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer ") {
-				provided = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-			}
-		}
-		if provided != token {
-			// 与旧实现一致：告诉客户端用 Bearer。
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// BearerAuth 用 SDK 官方的 Bearer 中间件校验 principals 表。
-//
-// 凭据位置：Authorization: Bearer <token>（标准），回落 X-Neko-Key（兼容）。
-// 具体权限（Scopes / Entity）不在这里判——那是 mcp 中间件链里
-// headerResolver 的事。两层分工：这一层只回答「你是谁」，下一层回答「你能做什么」。
 // hasAnyKey 报告凭据库里是否有记录。
 func hasAnyKey(keys *sqlite.Store) bool {
+	// JSON 后端没有凭据表：nil 是正常状态，不是错误。
+	if keys == nil {
+		return false
+	}
 	records, err := keys.ListAPIKeys()
 	return err == nil && len(records) > 0
 }
@@ -237,27 +205,6 @@ func BearerAuthFromDB(next http.Handler, keys *sqlite.Store) http.Handler {
 		return &auth.TokenInfo{
 			Scopes:     append([]string(nil), record.Scopes...),
 			UserID:     name,
-			Expiration: time.Now().AddDate(10, 0, 0),
-		}, nil
-	}
-	return auth.RequireBearerToken(verifier, nil)(next)
-}
-
-func BearerAuth(next http.Handler, cfg config.Config) http.Handler {
-	verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-		rule, found := cfg.PrincipalByKey(token)
-		if !found {
-			// 必须包 auth.ErrInvalidToken，否则 SDK 判成 500。
-			return nil, fmt.Errorf("%w: key 未注册", auth.ErrInvalidToken)
-		}
-		name := rule.Name
-		if name == "" {
-			name = rule.Entity
-		}
-		return &auth.TokenInfo{
-			Scopes: append([]string(nil), rule.Scopes...),
-			UserID: name,
-			// 0 会被直接判 401，必须给个远期值。
 			Expiration: time.Now().AddDate(10, 0, 0),
 		}, nil
 	}

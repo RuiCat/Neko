@@ -1555,3 +1555,78 @@ astrbox: HTTP 按 principals 表鉴权（3 把 key，Bearer）
 只读 key 白名单外的 fs_write    → 拒绝：不在这把凭据的工具白名单里
 只读 key 调 key_create          → 拒绝：不在这把凭据的工具白名单里
 ```
+
+## 22. 旧实现清理：认证只剩一条路
+
+### 22.1 删掉的东西
+
+| 删掉的 | 原因 |
+|---|---|
+| `config.HttpToken` | 静态单 token，与凭据库重复 |
+| `config.Principals` / `PrincipalRule` | 配置文件里的凭据表，与数据库重复 |
+| `config.EntityAliases` | 只为绕开「HTTP 头不能放中文」而存在 |
+| `config.MIN_TOKEN_LENGTH` / `CheckTokenStrength` / `HasAuth` | 配套的单 token 校验 |
+| `mcp.HeaderEntity`（`X-Neko-Entity`） | 曾能覆盖 key 绑定的实体 = 越权入口 |
+| `mcp.DecodeHeaderValue` | 只为解码头里的中文实体 |
+| `ws.HeaderPartition` | WS 侧同一个头 |
+| `cli.TokenMiddleware` / `cli.BearerAuth` | 静态 token 与配置表两条旧认证 |
+| `runtime/monitor` 之外的 `http_token` 依赖 | dsh-mcp 改用 `-monitor-token` |
+
+### 22.2 现在的形状
+
+```
+凭据（数据库 api_key 表）→ Principal{Entity, Scopes, Tools, Admin}
+                          ↓
+            Router.View(entity)     ← 能看哪个库
+            ScopeMiddleware         ← 能用哪些工具
+```
+
+一条链，没有分支。启动日志只有两种可能：
+
+```
+astrbox: HTTP 按凭据库鉴权（Bearer）
+astrbox: 警告：HTTP 无鉴权（库里没有凭据），仅建议本机使用
+```
+
+### 22.3 为什么别名也跟着删了
+
+`EntityAliases` 唯一的存在理由是 HTTP 头只能放 ASCII，而实体 id 是中文。
+现在实体 id 只存在于数据库和工具参数里，两处都能安全放中文——别名失去了
+存在意义。留着反而会出问题：数据库里存着旧别名（`maomao`），解析器一删就
+变成「查不到这个实体」。清理时正好在运行环境里撞到了这个。
+
+### 22.4 清理过程中修的两个真 bug
+
+**① `hasAnyKey(nil)` 空指针。**
+JSON 后端没有凭据表，`runtime.Keys` 是 nil，而 `hasAnyKey` 直接调
+`keys.ListAPIKeys()` → panic。测试 `TestHTTPRefusesNonLoopbackWithoutToken`
+把它炸了出来。
+
+**② `data/world.db` 被跟踪进了仓库。**
+运行态数据库进了版本库，于是 `copyRepoDirs` 把「我建过的那些凭据」也复制进
+测试临时目录，导致「库里有没有凭据」这个判断在测试里失控——
+`TestHTTPRefusesNonLoopbackWithoutToken` 因此假通过。
+
+已加 `.gitignore` 覆盖 `data/` 下所有运行态产物。
+
+### 22.5 dsh-mcp 的 monitor token
+
+monitor 面板是本机运维界面，凭据来自命令行：
+
+```bash
+dsh-mcp -monitor-token <token>     # 或 ASTRBOX_MONITOR_TOKEN
+```
+
+它**不**读 MCP 的凭据库。理由：面板凭据和 MCP 凭据是两种东西——
+一个面向本机浏览器，一个面向远程客户端，混成一套会让「谁能看面板」
+和「谁能改世界」绑死。
+
+### 22.6 迁移提示
+
+从旧版本升级要重建凭据（旧明文已无法使用）：
+
+```bash
+neko-mcp key add -name 管理 -admin -entity "角色:猫猫"
+```
+
+**`-entity` 要填真实实体 id**（`角色:猫猫`），不是旧别名（`maomao`）。

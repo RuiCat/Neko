@@ -19,7 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/neko/events"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
 	"github.com/RuiCat/Neko/runtime/control"
@@ -67,6 +66,8 @@ func run(args []string) int {
 		"控制面 Unix socket 路径（默认 <data-dir>/dsh-control.sock）")
 	monitorAddr := flags.String("monitor-addr", defaultMonitorAddr(),
 		"监视器 HTTP 地址（默认 127.0.0.1:8765，可用 ASTRBOX_MONITOR_ADDR；留空禁用）")
+	monitorToken := flags.String("monitor-token", defaultMonitorToken(),
+		"监视器面板的访问凭据（可用 ASTRBOX_MONITOR_TOKEN；留空 = 只读面板）")
 	contextsConfig := flags.String("contexts-config", "",
 		"角色上下文配置（contexts.json；留空禁用上下文驱动）")
 	emoteDir := flags.String("emote-dir", "",
@@ -175,9 +176,12 @@ func run(args []string) int {
 	mcpServer.SetContextDriver(contextDriver)
 	mcpServer.EnableContextTools()
 	controlServer := control.New(runtime, mcpServer, control.Options{Driver: contextDriver, CandidatesTTL: *candidatesTTL})
-	token := config.Current().HttpToken
+	// monitor 有自己的凭据，和 MCP 的 api_key 表是两套东西：
+	// 面板是本机运维界面，凭据来自命令行/环境变量；MCP 的凭据在数据库里，
+	// 面向的是远程客户端。混成一套会让「谁能看面板」和「谁能改世界」绑死。
+	token := *monitorToken
 	if !auth.ValidTokenCharset(token) {
-		log.Printf("dsh-mcp: http_token 字符集不合法（要求 ^[A-Za-z0-9_-]{16,128}$）")
+		log.Printf("dsh-mcp: monitor-token 字符集不合法（要求 ^[A-Za-z0-9_-]{16,128}$）")
 		return EXIT_LOAD_FAILED
 	}
 	monitorServer := monitor.New(runtime, mcpServer, monitor.Options{Token: token, Version: version})
@@ -340,4 +344,9 @@ func defaultMonitorAddr() string {
 		return value
 	}
 	return "127.0.0.1:8765"
+}
+
+// defaultMonitorToken 读 $ASTRBOX_MONITOR_TOKEN，缺省空（只读面板）。
+func defaultMonitorToken() string {
+	return strings.TrimSpace(os.Getenv("ASTRBOX_MONITOR_TOKEN"))
 }

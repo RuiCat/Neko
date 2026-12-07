@@ -19,24 +19,9 @@ type Config struct {
 	StateDefinitionField string `json:"state_definition_field"`
 	// DefaultStateSubgroup is used by the `状态 = "x"` sugar (默认 "身体").
 	DefaultStateSubgroup string `json:"default_state_subgroup"`
-	// HttpToken protects the HTTP transport (empty = no auth).
-	HttpToken string `json:"http_token"`
-	// EntityAliases 把 ASCII 别名映射到真实实体 id。
-	//
-	// 存在的理由很实际：HTTP 头值只允许 ASCII，而实体 id 是中文
-	// （角色:猫猫）。手机/Android 客户端（OkHttp）在构造请求时就会拒绝
-	// 非 ASCII 头值，所以必须给中文实体一个 ASCII 入口。
-	//
-	//	{"maomao": "角色:猫猫", "world": "世界"}
-	EntityAliases map[string]string `json:"entity_aliases"`
-	// Principals 把一把 key 映射成它能做什么。
-	//
-	// 空表示「不分权」：带了 http_token 的连接拿到全部组与并集视图。
-	// 非空时，key 必须在列表里，且 Scopes 决定它能调哪些工具组（空 = 全部）。
-	//
-	// 这是「认证之后还要授权」的配置面：认证判断 key 对不对，这里决定
-	// 这个 key 该不该调某个工具。
-	Principals []PrincipalRule `json:"principals"`
+	// 凭据（key → 实体 / 权限）不在配置里，在数据库的 api_key 表。
+	// 早先这里有 http_token / principals / entity_aliases 三套配置面，
+	// 已全部移除：认证只有一条路（查库），不再有「配置文件也生效」的分支。
 	// GlobalEntities are referenced without the {e} prefix.
 	GlobalEntities []string `json:"global_entities"`
 	// DefaultScene receives emit operations without an explicit scene.
@@ -211,12 +196,6 @@ func (c Config) Validate() error {
 	if c.SceneOccupancyField != "" && invalidPath(c.SceneOccupancyField) {
 		return fmt.Errorf("scene_occupancy_field '%s' 不是合法的点分路径", c.SceneOccupancyField)
 	}
-	if err := c.ValidatePrincipals(); err != nil {
-		return err
-	}
-	if err := c.CheckTokenStrength(); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -289,98 +268,4 @@ func (c Config) NormalizePath(path string) string {
 		path = c.DefaultStateSubgroup + "." + path[len("身体."):]
 	}
 	return path
-}
-
-// MIN_TOKEN_LENGTH 是凭据的最短长度。
-//
-// 24 不是随便定的：短 token 在离线爆破面前基本等于没有（8 位小写 + 数字
-// 只有 2.8 万亿量级，一张卡几小时）。配到 24 位随机 base64url 之后，
-// 爆破成本远超任何现实动机——换句话说，这时安全边界才是「不知道 token」，
-// 而不是「猜不出来」。
-const MIN_TOKEN_LENGTH = 24
-
-// PrincipalRule 是一条 key → 权限的映射。
-type PrincipalRule struct {
-	// Key 是调用方在 X-Neko-Key 头里带的凭据。
-	Key string `json:"key"`
-	// Name 是给人看的名字（填进 Principal.Peer，不会泄露 key）。
-	Name string `json:"name"`
-	// Entity 是这把 key 默认绑定的实体（空 = 不绑定，走并集视图）。
-	Entity string `json:"entity"`
-	// Scopes 是允许的工具组（engine / script / persona / pipeline / host）。
-	// 空表示全部允许。
-	Scopes []string `json:"scopes"`
-}
-
-// ResolveEntity 把别名还原成真实实体 id；不是别名就原样返回。
-func (c Config) ResolveEntity(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ""
-	}
-	if target, ok := c.EntityAliases[name]; ok {
-		return target
-	}
-	return name
-}
-
-// CheckTokenStrength 校验单 token 模式的 http_token 强度。
-//
-// 单 token 是旧配置面，一样要求足够长：它和 principals 里的 key 是同一个
-// 东西，凭什么一个能弱一个不能。
-func (c Config) CheckTokenStrength() error {
-	token := strings.TrimSpace(c.HttpToken)
-	if token == "" {
-		return nil
-	}
-	if len(token) < MIN_TOKEN_LENGTH {
-		return fmt.Errorf("http_token 只有 %d 字符，至少 %d 位；用 `neko-mcp keygen` 生成",
-			len(token), MIN_TOKEN_LENGTH)
-	}
-	return nil
-}
-
-// HasAuth 报告是否配置了任何凭据（单 token 或 principals 表）。
-func (c Config) HasAuth() bool {
-	return strings.TrimSpace(c.HttpToken) != "" || len(c.Principals) > 0
-}
-
-// PrincipalByKey 按 key 查出规则。第二返回值表示是否找到。
-func (c Config) PrincipalByKey(key string) (PrincipalRule, bool) {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return PrincipalRule{}, false
-	}
-	for _, rule := range c.Principals {
-		if strings.TrimSpace(rule.Key) == key {
-			return rule, true
-		}
-	}
-	return PrincipalRule{}, false
-}
-
-// ValidatePrincipals 检查 principals 配置自身是否一致。
-func (c Config) ValidatePrincipals() error {
-	seen := map[string]string{}
-	for index, rule := range c.Principals {
-		key := strings.TrimSpace(rule.Key)
-		if key == "" {
-			return fmt.Errorf("principals[%d]: key 不能为空", index)
-		}
-		if previous, exists := seen[key]; exists {
-			return fmt.Errorf("principals[%d]: key 与 %q 重复", index, previous)
-		}
-		seen[key] = key
-		if len(key) < MIN_TOKEN_LENGTH {
-			return fmt.Errorf("principals[%d] (%s): key 只有 %d 字符，至少 %d 位。"+
-				"用 `neko-mcp keygen` 生成，别手写——短 token 等于没有",
-				index, rule.Name, len(key), MIN_TOKEN_LENGTH)
-		}
-		for _, scope := range rule.Scopes {
-			if strings.TrimSpace(scope) == "" {
-				return fmt.Errorf("principals[%d]: scopes 里有空值", index)
-			}
-		}
-	}
-	return nil
 }

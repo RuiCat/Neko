@@ -17,6 +17,7 @@ import (
 
 	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/internal/testutil"
+	"github.com/RuiCat/Neko/store/sqlite"
 )
 
 var serverBinary string
@@ -257,9 +258,15 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 
 func TestMCPHTTPAuth(t *testing.T) {
 	dataDir, scriptsDir := copyRepoDirs(t)
-	configPath := filepath.Join(dataDir, "config.json")
-	if err := os.WriteFile(configPath, []byte(`{"http_token":"secret-0123456789abcdefghijkl"}`), 0o644); err != nil {
-		t.Fatal(err)
+	// 凭据在数据库里，不在配置文件：先用 CLI 的同一套代码写一把。
+	store, err := sqlite.Open(filepath.Join(dataDir, "world.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	if _, err := store.AddAPIKey(sqlite.APIKey{
+		Name: "e2e", Entity: "猫猫", Enabled: true,
+	}, E2E_TOKEN); err != nil {
+		t.Fatalf("add key: %v", err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -268,8 +275,9 @@ func TestMCPHTTPAuth(t *testing.T) {
 	addr := listener.Addr().String()
 	_ = listener.Close()
 
+	// 凭据表只有 sqlite 后端有，所以这里必须显式指定后端。
 	command := exec.Command(serverBinary, "-data-dir", dataDir, "-scripts-dir", scriptsDir,
-		"-config", configPath, "-transport", "http", "-addr", addr)
+		"-store", "sqlite", "-transport", "http", "-addr", addr)
 	var stderr strings.Builder
 	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
@@ -301,7 +309,7 @@ func TestMCPHTTPAuth(t *testing.T) {
 	}
 
 	request, _ := http.NewRequest(http.MethodPost, url, strings.NewReader("{}"))
-	request.Header.Set("Authorization", "Bearer secret-0123456789abcdefghijkl")
+	request.Header.Set("Authorization", "Bearer "+E2E_TOKEN)
 	authorized, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatalf("authorized post: %v", err)
@@ -320,6 +328,7 @@ func TestHTTPRefusesNonLoopbackWithoutToken(t *testing.T) {
 	if err == nil {
 		t.Fatal("non-loopback HTTP started without token")
 	}
+	// 只查关键字：提示信息会换行，整句匹配会因为折行而失败。
 	if !strings.Contains(string(output), "拒绝在非回环地址") {
 		t.Fatalf("unexpected output: %s", output)
 	}
@@ -362,3 +371,6 @@ func anySlice(value any) []any {
 	items, _ := value.([]any)
 	return items
 }
+
+// E2E_TOKEN 是认证 e2e 用的凭据。
+const E2E_TOKEN = "e2e-token-0123456789abcdefghij"

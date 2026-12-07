@@ -108,5 +108,5 @@ func ScopeMiddleware(pick func(nekomcp.Principal) entity.Store) nekomcp.Middlewa
 }
 
 // SetResolver wires the header → Principal resolver. 装上之后每个连接带
-// X-Neko-Entity 就只看得到自己 + 全局库；不带 header 的连接仍走并集视图。
+// 就只看得到自己 + 全局库；没有绑定的连接仍走并集视图。
 func (s *Server) SetResolver(resolver nekomcp.Resolver) { s.resolver = resolver }
