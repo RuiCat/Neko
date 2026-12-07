@@ -138,7 +138,12 @@ func TestFallbackRequestHysteresis(t *testing.T) {
 }
 
 // TestFallbackRequestEscalatesAndTimesOut walks the unanswered path:
-// 15 minutes → resend (已发=2, the Go hook's trigger), 15 more → give up.
+// 触发 → 等满升级线 → 再等一轮 → 催一次 → 再等 → 放弃。
+//
+// 「再等一轮」是必须的：rqWait（8701）在 rqFire（8720）之前跑，触发后的
+// 第一个 tick 里 等待 就攒到 15。升级条件若是 `>=`，那一刻就升级——
+// 15 分钟的节流等于零，实测 15 分钟 tick 下 tick2 就催了。
+// 改成 `>` 之后要等下一个 tick 才跨过阈值，这才是「等 15 分钟」。
 func TestFallbackRequestEscalatesAndTimesOut(t *testing.T) {
 	f := newFallbackFixture(t)
 	f.starve(t)
@@ -146,6 +151,12 @@ func TestFallbackRequestEscalatesAndTimesOut(t *testing.T) {
 	if got := f.number("请求.已发"); got != 1 {
 		t.Fatalf("请求.已发 = %d, want 1", got)
 	}
+	// 等待攒到 15，但还没越过阈值。
+	f.tick(t, 15)
+	if got := f.number("请求.已发"); got != 1 {
+		t.Fatalf("刚攒满等待就升级了（已发 = %d），节流失效", got)
+	}
+	// 再一个 tick 才真正越过。
 	f.tick(t, 15)
 	if got := f.number("请求.已发"); got != 2 {
 		t.Fatalf("请求.已发 = %d, want 2（升级触发点）", got)
@@ -153,6 +164,7 @@ func TestFallbackRequestEscalatesAndTimesOut(t *testing.T) {
 	if got := f.number("请求.版本"); got != 2 {
 		t.Fatalf("请求.版本 = %d, want 2", got)
 	}
+	f.tick(t, 15)
 	f.tick(t, 15)
 	if got := f.text("请求.状态"); got != "空闲" {
 		t.Fatalf("请求.状态 = %q, want 空闲（超时后应可再次触发）", got)
