@@ -116,7 +116,7 @@ func (s *Server) runFlowLocked(entityID, flowID, executionID string) flowRunResu
 	// flow 结算由调用方显式指定 entity，并在多个实体之间结算（主体/对象/素材），
 	// 所以这次操作看并集，而不是某一条连接绑定的视图。
 	if s.store.Get(entityID) == nil {
-		body.Error = fmt.Sprintf("实体 '%s' 不存在。可用: %s", entityID, jsonString(s.entityIDs()))
+		body.Error = fmt.Sprintf("实体 '%s' 不存在。可用: %s", entityID, jsonString(s.allEntityIDs()))
 		return body
 	}
 	document, err := s.readFlowSpec()

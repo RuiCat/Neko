@@ -267,7 +267,7 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		}
 		ent := s.resolveStore(ctx).Get(args.Entity)
 		if ent == nil {
-			return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs()))
+			return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs(ctx)))
 		}
 		if args.Path == "" {
 			payload := map[string]any{"实体": ent.ID, "类型": ent.Type, "数据": ent.Snapshot()}
@@ -295,7 +295,7 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		paths, err := s.writeEntityPathsIn(s.resolveStore(ctx), args.Entity, values, hardstate.SOURCE_MCP)
 		if err != nil {
 			if errors.Is(err, ErrEntityMissing) {
-				return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs()))
+				return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs(ctx)))
 			}
 			return fail("%s", err)
 		}
@@ -335,14 +335,17 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 			}
 			data = object
 		}
+		// 新建落在「这次调用的视图」上：绑定连接建给自己的库（Router 按策略落位），
+		// 未绑定时落在并集/全局库。
+		store := s.resolveStore(ctx)
 		if err := s.WithStateWrite(func() error {
-			if _, err := s.store.Create(args.Name, args.Type, data, nil); err != nil {
+			if _, err := store.Create(args.Name, args.Type, data, nil); err != nil {
 				return fmt.Errorf("创建失败: %s", err)
 			}
-			if err := s.store.Save(); err != nil {
+			if err := store.Save(); err != nil {
 				return fmt.Errorf("保存失败: %s", err)
 			}
-			if created := s.store.Get(args.Name); created != nil {
+			if created := store.Get(args.Name); created != nil {
 				s.seedObservations(created.ID, created.Snapshot())
 			}
 			return nil
@@ -365,7 +368,7 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		}
 		if err := s.deleteEntityIn(s.resolveStore(ctx), entityID); err != nil {
 			if errors.Is(err, ErrEntityMissing) {
-				return fail("实体 '%s' 不存在。可用: %s", entityID, jsonString(s.entityIDs()))
+				return fail("实体 '%s' 不存在。可用: %s", entityID, jsonString(s.entityIDs(ctx)))
 			}
 			return fail("%s", err)
 		}
@@ -373,9 +376,19 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 	})
 }
 
-func (s *Server) entityIDs() []string {
-	ids := make([]string, 0, s.store.Count())
-	for _, ent := range s.store.ListAll() {
+// entityIDs lists the entity ids visible to this call. 绑定连接只看到自己 + 全局库，
+// 所以报错信息里不会泄漏别的角色名字。
+func (s *Server) entityIDs(ctx context.Context) []string {
+	return storeEntityIDs(s.resolveStore(ctx))
+}
+
+// allEntityIDs lists every entity (framework-level callers: tick, flow).
+func (s *Server) allEntityIDs() []string { return storeEntityIDs(s.store) }
+
+// storeEntityIDs renders one store's entity ids, sorted.
+func storeEntityIDs(store entity.Store) []string {
+	ids := make([]string, 0, store.Count())
+	for _, ent := range store.ListAll() {
 		ids = append(ids, ent.ID)
 	}
 	sort.Strings(ids)

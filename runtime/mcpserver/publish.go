@@ -103,6 +103,10 @@ func (s *Server) recordEscalationDiagnostic(entityID string) {
 
 // escalationText reads the request card of one entity for the escalation
 // publisher. A missing entity or field yields "" so the caller skips it.
+// escalationText reads the request card for the escalation publisher.
+//
+// 这里读并集而不是某个连接的视图：升级推送发生在 tick 之后，没有「当前连接」
+// 这个概念——它是服务端主动行为，要能看到任何实体的请求行。
 func (s *Server) escalationText(entityID string) string {
 	if s.store == nil {
 		return ""

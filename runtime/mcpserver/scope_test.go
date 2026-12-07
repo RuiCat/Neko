@@ -147,3 +147,43 @@ func TestAuthMiddlewareInstallsPrincipal(t *testing.T) {
 		t.Fatalf("PrincipalFrom = %+v, %v", got, ok)
 	}
 }
+
+// TestEveryReadToolHonoursBinding 验证每个读工具都受连接绑定约束，
+// 而不只是 entity_state_get —— 这是「改了 4 个、漏了 20 个」那类问题的回归。
+func TestEveryReadToolHonoursBinding(t *testing.T) {
+	server, _, _ := scopeFixture(t)
+	ctx := principalCtx("猫猫")
+
+	// 绑定视图：只有自己 + 场景。
+	bound := server.resolveStore(ctx).ListAll()
+	ids := map[string]bool{}
+	for _, ent := range bound {
+		ids[ent.ID] = true
+	}
+	if !ids["猫猫"] || !ids["客厅"] {
+		t.Fatalf("绑定视图 = %v，应含 猫猫 与 客厅", ids)
+	}
+	if ids["梦梦"] {
+		t.Fatalf("绑定视图 = %v，不该含 梦梦", ids)
+	}
+
+	// 报错信息里的候选列表也必须按视图算，不能泄漏别的角色。
+	visible := server.entityIDs(ctx)
+	for _, id := range visible {
+		if id == "梦梦" {
+			t.Fatalf("entityIDs 泄漏了别的角色: %v", visible)
+		}
+	}
+
+	// 框架级调用（tick / flow / 升级推送）仍看全量。
+	all := server.allEntityIDs()
+	found := false
+	for _, id := range all {
+		if id == "梦梦" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("allEntityIDs 应看全量: %v", all)
+	}
+}

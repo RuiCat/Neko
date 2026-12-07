@@ -23,6 +23,7 @@ func (s *Server) appendTurnRecord(result engine.TickResult) {
 		return
 	}
 	record, err := journal.RecordTurn(journal.TurnOptions{
+		// 回合记录要覆盖这个 tick 触及的所有实体，与连接绑定无关。
 		Entities:  s.store.ListAll(),
 		Schema:    s.hardStateSchema,
 		Sequence:  s.journalSequence,

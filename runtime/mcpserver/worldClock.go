@@ -67,6 +67,9 @@ type ClockState struct {
 }
 
 // worldEntity returns the 世界 entity or ErrWorldEntityMissing.
+// worldEntity returns the世界 entity.
+//
+// 世界是全局实体，永远在全局库里，与连接绑定无关——所以这里直接读并集视图。
 func (s *Server) worldEntity() (*entity.Entity, error) {
 	if s.store == nil {
 		return nil, ErrWorldEntityMissing
