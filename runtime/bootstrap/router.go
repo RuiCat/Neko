@@ -98,14 +98,18 @@ func attachExistingStores(r *router.Router, dataDir string, cfg config.Config, g
 		if err != nil {
 			return fmt.Errorf("打开实体库 %s 失败: %w", path, err)
 		}
+		// 库里的**每个**实体都挂上，不是只挂第一个。
+		//
+		// 早先这里有个 break，假设「一个实体库只装一个实体」——在
+		// entity_create 往角色库里写新实体之前这成立。之后就不成立了：
+		// 库里有 测试房间 和 角色:猫猫，按 id 排序 测试房间 在前，
+		// 于是它被挂上、真正的库主人 角色:猫猫 反而没挂上，重启后
+		// 角色在自己的视图里"消失"。
 		for _, ent := range own.ListAll() {
 			if r.OwnOf(ent.ID) != nil {
 				continue
 			}
-			// 模板跟着走：库里的模板可能比全局库旧（脚本改过），
-			// 但先以库内的为准，避免覆盖角色自己的历史字段。
 			r.Attach(ent.ID, own)
-			break
 		}
 	}
 	return nil

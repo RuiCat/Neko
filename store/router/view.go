@@ -82,9 +82,34 @@ func (v *view) QuerySelector(sel entity.Selector) []*entity.Entity {
 	return out
 }
 
-// Query delegates to whichever store owns the query's first token.
+// Query 在两个库里都查，合并去重。
+//
+// 早先这里只查 primary（自己的库），注释却写着「委托给拥有它的库」——
+// 两者不符。后果是绑定连接查不到任何全局实体：entity_state_get 能读
+// 客厅/世界，entity_query 却返回 0，非常难查。
+//
+// 合并去重而不是「按 id 判断该查哪个库」：query 可能是类型通配
+// （`场景[*]`）或字段匹配，这类没有唯一的归属库，必须两边都查。
 func (v *view) Query(query string) ([]*entity.Entity, error) {
-	return v.primary.Query(query)
+	out, err := v.primary.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	if v.secondary == nil {
+		return out, nil
+	}
+	extra, err := v.secondary.Query(query)
+	if err != nil {
+		// 全局库查失败不该让整次查询失败：自己的结果已经拿到了。
+		return out, nil
+	}
+	for _, ent := range extra {
+		if !containsEntity(out, ent.ID) {
+			out = append(out, ent)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 // QueryByKey delegates to the own store, then the global one.

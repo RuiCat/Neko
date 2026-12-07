@@ -22,7 +22,8 @@ import (
 var frozenTools = []string{
 	"candidate_apply", "candidate_resolve", "candidates_list",
 	"context_list", "context_send",
-	"diagnostics_query", "emote_find",
+	"diagnostics_query",
+	"emote_add", "emote_find", "emote_get", "emote_list", "emote_remove", "emote_stats",
 	"entity_create", "entity_delete", "entity_query", "entity_snapshot",
 	"entity_state_get", "entity_state_set", "event_log",
 	"flow_run",

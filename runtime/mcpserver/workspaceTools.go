@@ -31,19 +31,54 @@ func (s *Server) workspaceOf(ctx context.Context) (*workspace.Workspace, error) 
 	if s.workspaces == nil {
 		return nil, errors.New("工作区未启用")
 	}
-	principal, ok := nekomcp.PrincipalFrom(ctx)
-	if !ok || strings.TrimSpace(principal.Entity) == "" {
+	entityID := entityOf(ctx)
+	if entityID == "" {
 		return nil, errors.New("这个连接没有绑定实体（凭据记录里要填 entity）")
 	}
-	ws := s.workspaces.For(principal.Entity)
+	ws := s.workspaces.For(entityID)
 	if err := ws.Ensure(); err != nil {
 		return nil, fmt.Errorf("准备工作区失败: %w", err)
 	}
 	return ws, nil
 }
 
+// entityOf 取当前连接绑定的实体 id。
+func entityOf(ctx context.Context) string {
+	principal, ok := nekomcp.PrincipalFrom(ctx)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(principal.Entity)
+}
+
+// resolveFS 把工具的 path 参数解析成 (FS, 相对该 FS 的路径)。
+//
+// 只认两种前缀：shared:/ 与 self:/（不写前缀按 self）。除此之外一律拒绝——
+// 这是「工具只能碰共享文件夹与自己的工作区」的落地点。
+func (s *Server) resolveFS(ctx context.Context, rawPath string) (vfs.FS, string, error) {
+	if s.roots == nil {
+		return nil, "", errors.New("工作区未启用")
+	}
+	return s.roots.Resolve(entityOf(ctx), rawPath)
+}
+
 // SetWorkspaces 安装工作区管理器（装配时调用一次）。
-func (s *Server) SetWorkspaces(manager *workspace.Manager) { s.workspaces = manager }
+func (s *Server) SetWorkspaces(manager *workspace.Manager) {
+	s.workspaces = manager
+	if manager == nil {
+		s.roots = nil
+		return
+	}
+	s.roots = &workspace.Roots{Manager: manager}
+}
+
+// SetRoots 安装两类根（共享文件夹 + 实体工作区）。
+func (s *Server) SetRoots(roots *workspace.Roots) {
+	s.roots = roots
+	if roots != nil {
+		s.workspaces = roots.Manager
+	}
+}
 
 // addWorkspaceTools 注册四类工具。
 func (s *Server) addWorkspaceTools(server *sdk.Server) {
@@ -57,12 +92,12 @@ func (s *Server) addWorkspaceTools(server *sdk.Server) {
 
 // fsListArgs 是 fs_list 的参数。
 type fsListArgs struct {
-	Dir string `json:"dir,omitempty" jsonschema:"工作区内的目录；留空表示 files/ 根"`
+	Dir string `json:"dir,omitempty" jsonschema:"目录；self:/ 或 shared:/ 开头。留空表示 self:/"`
 }
 
 // fsReadArgs 是 fs_read 的参数。
 type fsReadArgs struct {
-	Path string `json:"path" jsonschema:"工作区 files/ 下的相对路径"`
+	Path string `json:"path" jsonschema:"路径；self:/ 或 shared:/ 开头"`
 }
 
 // fsWriteArgs 是 fs_write 的参数。
@@ -80,18 +115,22 @@ type fsDeleteArgs struct {
 func (s *Server) addFileTools(server *sdk.Server) {
 	sdk.AddTool(server, &sdk.Tool{
 		Name: "fs_list",
-		Description: "列出自己工作区 files/ 下的文件（文件名、大小、修改时间）。" +
-			"工作区是私有的：看不到其他实体的文件。",
+		Description: "列出文件（文件名、大小、修改时间）。路径前缀决定看哪一类：" +
+			"self:/ 是自己的私有工作区（其他实体看不到），shared:/ 是全库共享的文件夹。" +
+			"留空默认 self:/。",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsListArgs) (*sdk.CallToolResult, any, error) {
-		ws, err := s.workspaceOf(ctx)
+		dir := strings.TrimSpace(args.Dir)
+		if dir == "" {
+			dir = workspace.SCOPE_SELF + ":/"
+		}
+		target, path, err := s.resolveFS(ctx, dir)
 		if err != nil {
 			return fail("%s", err)
 		}
-		dir := strings.TrimSpace(args.Dir)
-		if dir == "" {
-			dir = "."
+		if path == "" {
+			path = "."
 		}
-		infos, err := ws.Files().List(dir)
+		infos, err := target.List(path)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return jsonResult(map[string]any{"dir": dir, "entries": []any{}})
@@ -112,22 +151,22 @@ func (s *Server) addFileTools(server *sdk.Server) {
 		Name:        "fs_read",
 		Description: fmt.Sprintf("读自己工作区 files/ 下的一个文件（上限 %d 字节）。", MAX_FILE_BYTES),
 	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsReadArgs) (*sdk.CallToolResult, any, error) {
-		ws, err := s.workspaceOf(ctx)
-		if err != nil {
-			return fail("%s", err)
-		}
 		path := strings.TrimSpace(args.Path)
 		if path == "" {
 			return fail("缺少 path")
 		}
-		info, err := ws.Files().Stat(path)
+		target, rel, err := s.resolveFS(ctx, path)
+		if err != nil {
+			return fail("%s", err)
+		}
+		info, err := target.Stat(rel)
 		if err != nil {
 			return fail("读不到 %s: %s", path, err)
 		}
 		if info.Size > MAX_FILE_BYTES {
 			return fail("文件 %s 有 %d 字节，超过上限 %d；用 fs_list 看看是不是选错了", path, info.Size, MAX_FILE_BYTES)
 		}
-		raw, err := ws.Files().ReadFile(path)
+		raw, err := target.ReadFile(rel)
 		if err != nil {
 			return fail("读不到 %s: %s", path, err)
 		}
@@ -136,13 +175,9 @@ func (s *Server) addFileTools(server *sdk.Server) {
 
 	sdk.AddTool(server, &sdk.Tool{
 		Name: "fs_write",
-		Description: "写自己工作区 files/ 下的一个文件。默认覆盖；append=true 表示追加。" +
-			"父目录会自动创建。",
+		Description: "写一个文件。路径前缀 self:/（自己的）或 shared:/（共享的，需要管理权）。" +
+			"默认覆盖；append=true 表示追加。父目录会自动创建。",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsWriteArgs) (*sdk.CallToolResult, any, error) {
-		ws, err := s.workspaceOf(ctx)
-		if err != nil {
-			return fail("%s", err)
-		}
 		path := strings.TrimSpace(args.Path)
 		if path == "" {
 			return fail("缺少 path")
@@ -150,11 +185,15 @@ func (s *Server) addFileTools(server *sdk.Server) {
 		if len(args.Content) > MAX_FILE_BYTES {
 			return fail("内容 %d 字节，超过上限 %d", len(args.Content), MAX_FILE_BYTES)
 		}
+		target, rel, err := s.resolveFS(ctx, path)
+		if err != nil {
+			return fail("%s", err)
+		}
 		opts := vfsWriteOptions()
 		if args.Append {
-			err = ws.Files().AppendFile(path, []byte(args.Content), opts)
+			err = target.AppendFile(rel, []byte(args.Content), opts)
 		} else {
-			err = ws.Files().WriteFile(path, []byte(args.Content), opts)
+			err = target.WriteFile(rel, []byte(args.Content), opts)
 		}
 		if err != nil {
 			return fail("写入 %s 失败: %s", path, err)
@@ -163,7 +202,7 @@ func (s *Server) addFileTools(server *sdk.Server) {
 		if args.Append {
 			mode = "追加"
 		}
-		s.notifyWorkspace(ws, "files", "write", path)
+		s.notifyWorkspacePath(ctx, "files", "write", path)
 		return jsonResult(map[string]any{"path": path, "bytes": len(args.Content), "mode": mode})
 	})
 
@@ -171,18 +210,18 @@ func (s *Server) addFileTools(server *sdk.Server) {
 		Name:        "fs_delete",
 		Description: "删除自己工作区 files/ 下的一个文件。路径不存在不算错误。",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, args fsDeleteArgs) (*sdk.CallToolResult, any, error) {
-		ws, err := s.workspaceOf(ctx)
-		if err != nil {
-			return fail("%s", err)
-		}
 		path := strings.TrimSpace(args.Path)
 		if path == "" {
 			return fail("缺少 path")
 		}
-		if err := ws.Files().Remove(path); err != nil {
+		target, rel, err := s.resolveFS(ctx, path)
+		if err != nil {
+			return fail("%s", err)
+		}
+		if err := target.Remove(rel); err != nil {
 			return fail("删除 %s 失败: %s", path, err)
 		}
-		s.notifyWorkspace(ws, "files", "delete", path)
+		s.notifyWorkspacePath(ctx, "files", "delete", path)
 		return jsonResult(map[string]any{"path": path, "deleted": true})
 	})
 }
@@ -482,6 +521,15 @@ func (s *Server) addTalkTools(server *sdk.Server) {
 // vfsWriteOptions 是工作区写入的通用选项。
 func vfsWriteOptions() vfs.WriteOptions { return vfs.WriteOptions{} }
 
+// notifyWorkspaceEvent 是 notifyWorkspace 的 id 版：entityID 为空表示
+// 「无归属」（共享区的变更），调用方决定推给谁。
+func (s *Server) notifyWorkspaceEvent(entityID, area, op, id string) {
+	if s.workspaceObserver == nil {
+		return
+	}
+	s.workspaceObserver(entityID, area, op, id)
+}
+
 // notifyWorkspace 把工作区的变化推给该实体的 ws 分区与聚合分区。
 //
 // 不推内容只推「哪个区域、什么操作、哪个 id」：客户端要细节就自己来读，
@@ -496,4 +544,16 @@ func (s *Server) notifyWorkspace(ws *workspace.Workspace, area, op, id string) {
 // SetWorkspaceObserver 安装工作区变化的下游消费者（ws 推送）。
 func (s *Server) SetWorkspaceObserver(observer func(entityID, area, op, id string)) {
 	s.workspaceObserver = observer
+}
+
+// notifyWorkspacePath 按路径前缀推分区后推一条工作区事件。
+//
+// 共享目录的变更没有归属实体，推给聚合分区（只有 admin 能订阅）；自己的
+// 文件推给该实体分区。这样面板能看到共享区变化，普通客户端只看自己的。
+func (s *Server) notifyWorkspacePath(ctx context.Context, area, op, path string) {
+	entityID := entityOf(ctx)
+	if strings.HasPrefix(strings.ToLower(path), workspace.SCOPE_SHARED) {
+		entityID = ""
+	}
+	s.notifyWorkspaceEvent(entityID, area, op, path)
 }
