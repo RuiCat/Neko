@@ -217,7 +217,8 @@ func headerResolver() nekomcp.Resolver {
 	return nekomcp.ResolverFunc(func(ctx context.Context, header http.Header) (nekomcp.Principal, error) {
 		principal, _ := nekomcp.HeaderPrincipal(ctx, header)
 		cfg := config.Current()
-		provided := strings.TrimSpace(header.Get(nekomcp.HeaderKey))
+		// 支持 Authorization: Bearer 与 X-Neko-Key 两种位置。
+		provided := nekomcp.TokenFromHeader(header)
 
 		// ① 配了 principals：key 必须在表里，权限按表来。
 		//    「不在表里就拒绝」比「不在表里就放行」安全——否则漏配一把
@@ -229,7 +230,8 @@ func headerResolver() nekomcp.Resolver {
 			}
 			rule, found := cfg.PrincipalByKey(provided)
 			if !found {
-				return nekomcp.Principal{}, fmt.Errorf("key 未注册")
+				// 包哨兵错误：让 HTTP 层判 401 而不是 500。
+				return nekomcp.Principal{}, fmt.Errorf("%w: key 未注册", nekomcp.ErrUnauthorized)
 			}
 			out := nekomcp.Principal{Peer: rule.Name, Scopes: rule.Scopes}
 			if out.Peer == "" {
@@ -252,7 +254,7 @@ func headerResolver() nekomcp.Resolver {
 				return principal, nil
 			}
 			if provided != token {
-				return nekomcp.Principal{}, fmt.Errorf("key 不匹配")
+				return nekomcp.Principal{}, fmt.Errorf("%w: key 不匹配", nekomcp.ErrUnauthorized)
 			}
 			principal.Entity = cfg.ResolveEntity(principal.Entity)
 			// 别把明钥留在 Principal 里。

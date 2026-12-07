@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -127,11 +128,32 @@ func DecodeHeaderValue(raw string) string {
 	return raw
 }
 
-// HeaderPrincipal is the default resolver: it reads the two headers verbatim and
+// ErrUnauthorized 表示凭据无效。
+//
+// 它就是 SDK 的 auth.ErrInvalidToken：HTTP 层用 errors.Is 判断它来决定
+// 401 还是 500。自己造一个 error 会被当成服务端故障，把一次 401 放大成
+// 客户端的重试风暴。
+var ErrUnauthorized = auth.ErrInvalidToken
+
+// TokenFromHeader 取调用方带的凭据。
+//
+// 优先标准位置 Authorization: Bearer <token>——这样通用 MCP 客户端不用配置
+// 自定义头就能连。回落 X-Neko-Key 是给已经用惯它的客户端留的路。
+func TokenFromHeader(header http.Header) string {
+	if raw := strings.TrimSpace(header.Get("Authorization")); raw != "" {
+		// 允许大小写不同的 "bearer"，但字段必须只有两段。
+		if fields := strings.Fields(raw); len(fields) == 2 && strings.EqualFold(fields[0], "bearer") {
+			return strings.TrimSpace(fields[1])
+		}
+	}
+	return strings.TrimSpace(header.Get(HeaderKey))
+}
+
+// HeaderPrincipal is the default resolver: it reads the headers verbatim and
 // trusts them. 只适合单机或已由外层代理鉴权的部署——它不做任何校验。
 func HeaderPrincipal(_ context.Context, header http.Header) (Principal, error) {
 	return Principal{
-		Peer:   strings.TrimSpace(header.Get(HeaderKey)),
+		Peer:   TokenFromHeader(header),
 		Entity: DecodeHeaderValue(header.Get(HeaderEntity)),
 	}, nil
 }

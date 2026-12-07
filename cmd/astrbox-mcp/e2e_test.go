@@ -254,7 +254,7 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 func TestMCPHTTPAuth(t *testing.T) {
 	dataDir, scriptsDir := copyRepoDirs(t)
 	configPath := filepath.Join(dataDir, "config.json")
-	if err := os.WriteFile(configPath, []byte(`{"http_token":"secret"}`), 0o644); err != nil {
+	if err := os.WriteFile(configPath, []byte(`{"http_token":"secret-0123456789abcdefghijkl"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -297,7 +297,7 @@ func TestMCPHTTPAuth(t *testing.T) {
 	}
 
 	request, _ := http.NewRequest(http.MethodPost, url, strings.NewReader("{}"))
-	request.Header.Set("Authorization", "Bearer secret")
+	request.Header.Set("Authorization", "Bearer secret-0123456789abcdefghijkl")
 	authorized, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatalf("authorized post: %v", err)
