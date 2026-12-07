@@ -1,0 +1,422 @@
+// store.go implements entity.Store on top of a SQLite database.
+//
+// 设计要点：
+//   - 内存里保留一份 *entity.Entity 缓存，读写都先过它。引擎的 Tick 是热路径，
+//     每次字段读写都打数据库会把一个 tick 变成上千次查询。
+//   - 写操作同时改内存与数据库（同一事务里），Save() 因此可以只做 flush。
+//   - 模板以 JSON 整块存：模板只在 apply 脚本时变化，不是热路径。
+package sqlite
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/neko/entity"
+	"github.com/RuiCat/Neko/vfs"
+)
+
+// Store is one database holding entities and templates.
+type Store struct {
+	db *DB
+
+	mu        sync.RWMutex
+	entities  map[string]*entity.Entity
+	templates map[string]map[string]any
+	parents   map[string][]string
+	order     map[string][]string
+	loaded    bool
+
+	onCreate func(*entity.Entity)
+	// fs is the file-system scope this store lives in. The database backend has
+	// no files, so it hands back a read-only empty tree; callers that need real
+	// files pass their own.
+	fs vfs.FS
+}
+
+// Open opens (or creates) one database file and loads it.
+func Open(path string) (*Store, error) {
+	db, err := openDB(path)
+	if err != nil {
+		return nil, err
+	}
+	store := &Store{
+		db:        db,
+		entities:  map[string]*entity.Entity{},
+		templates: map[string]map[string]any{},
+		parents:   map[string][]string{},
+		order:     map[string][]string{},
+	}
+	if err := store.Load(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+// Close releases the database handle.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Path reports the database file.
+func (s *Store) Path() string { return s.db.Path() }
+
+// Load reads templates and entities into memory.
+func (s *Store) Load() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadLocked()
+}
+
+func (s *Store) loadLocked() error {
+	s.entities = map[string]*entity.Entity{}
+	s.templates = map[string]map[string]any{}
+	s.parents = map[string][]string{}
+	s.order = map[string][]string{}
+
+	if err := s.loadTemplatesLocked(); err != nil {
+		return err
+	}
+	if err := s.loadEntitiesLocked(); err != nil {
+		return err
+	}
+	s.loaded = true
+	return nil
+}
+
+func (s *Store) loadTemplatesLocked() error {
+	rows, err := s.db.sql.Query(`SELECT name, data, parents FROM template`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, data, parents string
+		if err := rows.Scan(&name, &data, &parents); err != nil {
+			return err
+		}
+		var template map[string]any
+		if err := json.Unmarshal([]byte(data), &template); err != nil {
+			continue
+		}
+		s.templates[name] = template
+		var parentList []string
+		if err := json.Unmarshal([]byte(parents), &parentList); err == nil && len(parentList) > 0 {
+			s.parents[name] = parentList
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Store) loadEntitiesLocked() error {
+	rows, err := s.db.sql.Query(`SELECT id, type, types FROM entity`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type row struct{ id, typeName, types string }
+	var list []row
+	for rows.Next() {
+		var item row
+		if err := rows.Scan(&item.id, &item.typeName, &item.types); err != nil {
+			return err
+		}
+		list = append(list, item)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, item := range list {
+		var types []string
+		if item.types != "" {
+			_ = json.Unmarshal([]byte(item.types), &types)
+		}
+		ent, err := entity.CreateEntityWithTypes(item.id, types, s.templates, s.parents, nil, nil)
+		if err != nil {
+			// 类型链缺失（模板还没入库）时不阻塞加载：实体仍然存在，只是没有模板默认值。
+			ent = &entity.Entity{ID: item.id, Type: item.typeName}
+		}
+		if err := s.attachFieldsLocked(ent); err != nil {
+			return err
+		}
+		s.entities[item.id] = ent
+	}
+	return nil
+}
+
+// attachFieldsLocked overlays stored field values onto an entity by walking every
+// domain sub-table. 拆表后没有「一张表查全部」的捷径，但域的数量是十几个、
+// 每个域的查询走本表主键，比在大表上按 entity_id 扫更快。
+func (s *Store) attachFieldsLocked(ent *entity.Entity) error {
+	tables, err := s.db.fieldTables()
+	if err != nil {
+		return err
+	}
+	for _, table := range tables {
+		if err := s.attachOneTable(ent, table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// attachOneTable reads one domain sub-table for one entity.
+func (s *Store) attachOneTable(ent *entity.Entity, table string) error {
+	rows, err := s.db.sql.Query(
+		`SELECT path, value FROM `+table+` WHERE entity_id = ?`, ent.ID,
+	)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path, raw string
+		if err := rows.Scan(&path, &raw); err != nil {
+			return err
+		}
+		var value any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			continue
+		}
+		_ = ent.Set(path, value)
+	}
+	return rows.Err()
+}
+
+// Save flushes in-memory state to the database in one transaction.
+//
+// 内存是权威副本（引擎每 tick 改它），所以这里做的是整体覆盖而不是增量比对：
+// 一次 tick 的写入量远大于一次全量落盘的成本，且覆盖写法不会漏掉任何字段。
+func (s *Store) Save() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.saveLocked()
+}
+
+func (s *Store) saveLocked() error {
+	return s.db.InTx(func(tx *sql.Tx) error {
+		// 清空所有已存在的域子表。新域在第一次写入时由 insertFields 建表。
+		// 注意走 tx 版本：事务占着唯一连接，用 db 会自锁。
+		tables, err := fieldTablesTx(tx)
+		if err != nil {
+			return err
+		}
+		for _, table := range tables {
+			if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM entity_key`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM entity`); err != nil {
+			return err
+		}
+		for id, ent := range s.entities {
+			types, _ := json.Marshal(ent.Types)
+			if _, err := tx.Exec(
+				`INSERT INTO entity(id, type, types) VALUES(?, ?, ?)`,
+				id, ent.Type, string(types),
+			); err != nil {
+				return err
+			}
+			if err := insertFields(tx, id, "", ent.Snapshot()); err != nil {
+				return err
+			}
+			for key, value := range ent.Keys {
+				if _, err := tx.Exec(
+					`INSERT INTO entity_key(entity_id, key, value) VALUES(?, ?, ?)`,
+					id, key, value,
+				); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// insertFields writes one entity's leaf values. Nested maps are flattened to
+// dotted paths so a single field can be read or written without rewriting the
+// whole document.
+func insertFields(tx *sql.Tx, entityID, prefix string, data map[string]any) error {
+	paths := make([]string, 0, len(data))
+	for key := range data {
+		paths = append(paths, key)
+	}
+	sort.Strings(paths)
+	for _, key := range paths {
+		path := key
+		if prefix != "" {
+			path = prefix + "." + key
+		}
+		if key == "__annotations__" {
+			continue
+		}
+		value := data[key]
+		if child, ok := value.(map[string]any); ok && !isLeafMap(child) {
+			if err := insertFields(tx, entityID, path, child); err != nil {
+				return err
+			}
+			continue
+		}
+		raw, err := json.Marshal(value)
+		if err != nil {
+			continue
+		}
+		// 按顶层域路由到自己的子表：代谢→field_代谢、记忆→field_记忆。
+		table := tableFor(domainOf(path))
+		if err := ensureFieldTable(tx, table); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO `+table+`(entity_id, path, value) VALUES(?, ?, ?)
+			 ON CONFLICT(entity_id, path) DO UPDATE SET value=excluded.value`,
+			entityID, path, string(raw),
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isLeafMap reports whether a map should be stored as one JSON value rather than
+// flattened. 内容条目这类「列表里的映射」不属于这个分支（它们在 list 里），
+// 这里只处理纯 map；空 map 当叶子，避免丢字段。
+func isLeafMap(data map[string]any) bool { return len(data) == 0 }
+
+// --- entity.Store 的读取面 ---
+
+// Get returns one entity by id.
+func (s *Store) Get(id string) *entity.Entity {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.entities[id]
+}
+
+// GetOrRaise returns one entity or fs.ErrNotExist.
+func (s *Store) GetOrRaise(id string) (*entity.Entity, error) {
+	ent := s.Get(id)
+	if ent == nil {
+		return nil, fmt.Errorf("%w: 实体 '%s'", fs.ErrNotExist, id)
+	}
+	return ent, nil
+}
+
+// ListAll returns every entity, sorted by id.
+func (s *Store) ListAll() []*entity.Entity {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*entity.Entity, 0, len(s.entities))
+	for _, ent := range s.entities {
+		out = append(out, ent)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// Count reports how many entities exist.
+func (s *Store) Count() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.entities)
+}
+
+// QuerySelector returns the entities matching one selector.
+func (s *Store) QuerySelector(sel entity.Selector) []*entity.Entity {
+	var out []*entity.Entity
+	for _, ent := range s.ListAll() {
+		if s.EntityMatches(sel, ent) {
+			out = append(out, ent)
+		}
+	}
+	return out
+}
+
+// EntityMatches reports whether an entity satisfies a selector. 分类 与祖先链
+// 都参与匹配，所以 $[基础内核] 能命中任何组合了它的实体。
+func (s *Store) EntityMatches(sel entity.Selector, ent *entity.Entity) bool {
+	var classifications []string
+	if raw, ok := ent.GetOrNone(config.Current().ClassificationField).([]any); ok {
+		for _, item := range raw {
+			if label, ok := item.(string); ok {
+				classifications = append(classifications, label)
+			}
+		}
+	}
+	if ent.Type != "" {
+		classifications = append(classifications, s.Ancestors(ent.Type)...)
+	}
+	for _, typeName := range ent.Types {
+		if typeName == ent.Type {
+			continue
+		}
+		classifications = append(classifications, typeName)
+		classifications = append(classifications, s.Ancestors(typeName)...)
+	}
+	if sel.Matches(ent.Type, ent.ID, classifications) {
+		return true
+	}
+	if sel.Kind == entity.SelectorTypeWildcard || sel.Kind == entity.SelectorByType {
+		if sel.MatchesIDPath(ent.ID) || sel.MatchesPrefixedID(ent.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// Query supports id / type wildcard / key: / field=value queries.
+func (s *Store) Query(query string) ([]*entity.Entity, error) {
+	query = strings.TrimSpace(query)
+	if strings.HasPrefix(query, "key:") {
+		spec := query[4:]
+		if index := strings.Index(spec, "="); index >= 0 {
+			return s.QueryByKey(strings.TrimSpace(spec[:index]), strings.TrimSpace(spec[index+1:])), nil
+		}
+		return s.QueryByKey(strings.TrimSpace(spec), ""), nil
+	}
+	if index := strings.Index(query, "="); index >= 0 && strings.Contains(query[:index], ".") {
+		path := strings.TrimSpace(query[:index])
+		value := strings.Trim(strings.TrimSpace(query[index+1:]), `"'`)
+		var out []*entity.Entity
+		for _, ent := range s.ListAll() {
+			if fmt.Sprint(ent.GetOrNone(path)) == value {
+				out = append(out, ent)
+			}
+		}
+		return out, nil
+	}
+	if sel, err := entity.ParseEntityRef(query); err == nil {
+		return s.QuerySelector(sel), nil
+	}
+	matched := []*entity.Entity{}
+	for _, ent := range s.ListAll() {
+		if strings.Contains(ent.ID, query) {
+			matched = append(matched, ent)
+		}
+	}
+	return matched, nil
+}
+
+// QueryByKey returns entities whose key matches (empty value means "has key").
+func (s *Store) QueryByKey(key, value string) []*entity.Entity {
+	var out []*entity.Entity
+	for _, ent := range s.ListAll() {
+		current, ok := ent.Keys[key]
+		if !ok {
+			continue
+		}
+		if value == "" || current == value {
+			out = append(out, ent)
+		}
+	}
+	return out
+}
+
+var _ entity.Store = (*Store)(nil)
+var _ = errors.Is
