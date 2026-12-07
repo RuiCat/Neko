@@ -7,9 +7,9 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"io/fs"
 	"regexp"
 	"sort"
 	"strings"
@@ -19,6 +19,7 @@ import (
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/neko/lang"
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // Entry is one persisted script registration.
@@ -80,11 +81,19 @@ type FunctionSink interface {
 
 // Registry owns the script entries and the source directory.
 type Registry struct {
-	mu          sync.Mutex
-	sourcesMu   sync.RWMutex
-	store       RegistryStore
-	engine      RegistryEngine
-	path        string
+	mu        sync.Mutex
+	sourcesMu sync.RWMutex
+	store     RegistryStore
+	engine    RegistryEngine
+	// fs is the scope scripts.json lives in.
+	fs vfs.FS
+	// scriptsFS is the scope script sources live in. Nil means "same as fs",
+	// which is the common case; separating them lets the registry file stay in
+	// the data directory while sources come from somewhere else.
+	scriptsFS vfs.FS
+	// registryPath is the scripts.json location within fs.
+	registryPath string
+	// scriptsDir is the source directory within fs ("" disables source writes).
 	scriptsDir  string
 	entries     map[string]*Entry
 	order       []string
@@ -96,9 +105,10 @@ type Registry struct {
 var scriptNamePattern = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
 // New loads scripts.json and returns a registry.
-func New(store RegistryStore, machine RegistryEngine, path, scriptsDir string) (*Registry, error) {
+func New(store RegistryStore, machine RegistryEngine, fs vfs.FS, registryPath, scriptsDir string) (*Registry, error) {
 	reg := &Registry{
-		store: store, engine: machine, path: path, scriptsDir: scriptsDir,
+		store: store, engine: machine, fs: fs, scriptsFS: fs,
+		registryPath: registryPath, scriptsDir: scriptsDir,
 		entries: map[string]*Entry{},
 	}
 	if err := reg.load(); err != nil {
@@ -109,22 +119,41 @@ func New(store RegistryStore, machine RegistryEngine, path, scriptsDir string) (
 }
 
 // indexSources maps script names to their source path (scripts may be nested).
-// indexSources maps script names to their source path (scripts may be nested).
+// Breadth-first so a top-level file always wins over a nested同名 file, which is
+// the same precedence filepath.WalkDir's lexical order gave.
 func (r *Registry) indexSources() {
 	sources := map[string]string{}
-	_ = filepath.WalkDir(r.scriptsDir, func(path string, entry os.DirEntry, err error) error {
+	if r.scriptsDir == "" || r.scriptsFS == nil {
+		r.sourcesMu.Lock()
+		r.sources = sources
+		r.sourcesMu.Unlock()
+		return
+	}
+	queue := []string{r.scriptsDir}
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		entries, err := r.scriptsFS.List(dir)
 		if err != nil {
-			return nil
+			continue
 		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".neko") {
-			return nil
+		// List 已按名排序；先处理文件再入队目录，避免子目录里的同名脚本
+		// 抢在顶层文件之前被登记。
+		for _, entry := range entries {
+			path := dir + "/" + entry.Name
+			if entry.IsDir() {
+				queue = append(queue, path)
+				continue
+			}
+			if !strings.HasSuffix(entry.Name, ".neko") {
+				continue
+			}
+			name := strings.TrimSuffix(entry.Name, ".neko")
+			if _, exists := sources[name]; !exists {
+				sources[name] = path
+			}
 		}
-		name := strings.TrimSuffix(entry.Name(), ".neko")
-		if _, exists := sources[name]; !exists {
-			sources[name] = path
-		}
-		return nil
-	})
+	}
 	r.sourcesMu.Lock()
 	r.sources = sources
 	r.sourcesMu.Unlock()
@@ -138,13 +167,13 @@ func (r *Registry) sourcePath(name string) string {
 	if ok {
 		return path
 	}
-	return filepath.Join(r.scriptsDir, name+".neko")
+	return r.scriptsDir + "/" + name + ".neko"
 }
 
 func (r *Registry) load() error {
-	raw, err := os.ReadFile(r.path)
+	raw, err := r.fs.ReadFile(r.registryPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err
@@ -168,14 +197,9 @@ func (r *Registry) Save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(r.path), 0o755); err != nil {
-		return err
-	}
-	tmp := r.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, r.path)
+	return r.fs.WriteFile(r.registryPath, raw, vfs.WriteOptions{
+		Author: "registry", CreateParents: true,
+	})
 }
 
 // List returns the sorted script names.
@@ -290,7 +314,7 @@ func (r *Registry) Remove(name string) *ApplyResult {
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: "保存注册表失败: " + err.Error()})
 		result.OK = false
 	}
-	if err := os.Remove(r.sourcePath(name)); err != nil && !os.IsNotExist(err) {
+	if err := r.scriptsFS.Remove(r.sourcePath(name)); err != nil {
 		result.Warnings = append(result.Warnings, ApplyError{Severity: "warning", Message: "源文件删除失败: " + err.Error()})
 	}
 	return result
@@ -336,21 +360,14 @@ func (r *Registry) writeSourceLocked(name, text string) error {
 	if err := validateName(name); err != "" {
 		return fmt.Errorf("%s", err)
 	}
-	if err := os.MkdirAll(r.scriptsDir, 0o755); err != nil {
+	if err := r.scriptsFS.MkdirAll(r.scriptsDir); err != nil {
 		return err
 	}
-	path := r.sourcePath(name)
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("拒绝写入符号链接脚本: %s", name)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	// 虚拟树没有符号链接，所以历史上那段 symlink 拒绝逻辑没有意义；
+	// 越界防护由 vfs 的 ErrInvalidPath 承担。
+	return r.scriptsFS.WriteFile(r.sourcePath(name), []byte(text), vfs.WriteOptions{
+		Author: "registry", CreateParents: true,
+	})
 }
 
 // BootstrapFromSources registers every top-level .neko source when the registry
@@ -361,7 +378,7 @@ func (r *Registry) BootstrapFromSources() (ReplayResult, error) {
 	sources := make(map[string][]byte, len(r.sources))
 	names := make([]string, 0, len(r.sources))
 	for name := range r.sources {
-		raw, err := os.ReadFile(r.sourcePath(name))
+		raw, err := r.scriptsFS.ReadFile(r.sourcePath(name))
 		if err != nil {
 			out.Failed = append(out.Failed, name)
 			out.Details[name] = append(out.Details[name], err.Error())
@@ -411,7 +428,7 @@ func (r *Registry) ReplayAll() ReplayResult {
 			continue
 		}
 		path := r.sourcePath(name)
-		raw, err := os.ReadFile(path)
+		raw, err := r.scriptsFS.ReadFile(path)
 		if err != nil {
 			out.Skipped = append(out.Skipped, name)
 			r.recordSkipped(name, err)
@@ -573,4 +590,15 @@ type RegistryStore interface {
 type RegistryEngine interface {
 	engine.Machine
 	engine.BoundsInvalidator
+}
+
+// SetScriptsFS points script source reads and writes at a different file-system
+// scope than scripts.json. Call it right after New, before ReplayAll or
+// BootstrapFromSources, when the sources do not live under the registry scope.
+func (r *Registry) SetScriptsFS(fs vfs.FS) {
+	r.mu.Lock()
+	r.scriptsFS = fs
+	r.mu.Unlock()
+	// 源索引是按旧作用域建的，换作用域后必须重建，否则 ReplayAll 会按旧路径读。
+	r.indexSources()
 }

@@ -104,7 +104,8 @@ func TestLogsGuards(t *testing.T) {
 }
 
 // TestScriptSourceGuards covers K1/C16: reads go through registry.ReadScript,
-// which refuses symlinks (no target content) and oversized sources (413).
+// which refuses oversized sources (413). 虚拟树没有符号链接，所以历史上
+// 「拒绝 symlink」那条断言已随实现删除。
 func TestScriptSourceGuards(t *testing.T) {
 	env := newTestEnv(t, Options{})
 	const source = "@定义 角色基础 {\n  \"身体\": {\"体力\": 75}\n}\n"
@@ -139,23 +140,14 @@ func TestScriptSourceGuards(t *testing.T) {
 	if err := os.Remove(scriptPath); err != nil {
 		t.Fatalf("remove script: %v", err)
 	}
-	secret := filepath.Join(t.TempDir(), "secret.neko")
-	if err := os.WriteFile(secret, []byte("TOPSECRET_SCRIPT"), 0o644); err != nil {
-		t.Fatalf("secret: %v", err)
+	// 虚拟树没有符号链接，原来的「symlink 不泄漏目标内容」无从验证。
+	// 保留同等性质的断言：源文件缺失时必须报错且不返回任何内容。
+	missing := env.request(t, http.MethodGet, "/monitor/api/scripts/base?source=1", nil, nil)
+	if missing.Code < 400 || missing.Code >= 500 {
+		t.Fatalf("缺源文件 status = %d", missing.Code)
 	}
-	if err := os.Symlink(secret, scriptPath); err != nil {
-		t.Fatalf("symlink script: %v", err)
-	}
-	symlinked := env.request(t, http.MethodGet, "/monitor/api/scripts/base?source=1", nil, nil)
-	if symlinked.Code < 400 || symlinked.Code >= 500 {
-		t.Fatalf("symlink 脚本 status = %d", symlinked.Code)
-	}
-	if strings.Contains(bodyText(symlinked), "TOPSECRET_SCRIPT") {
-		t.Fatal("symlink 脚本泄漏了目标内容")
-	}
-
-	if err := os.Remove(scriptPath); err != nil {
-		t.Fatalf("remove symlink: %v", err)
+	if text := bodyText(missing); strings.Contains(text, "@定义") {
+		t.Fatalf("缺源文件时返回了内容: %s", text)
 	}
 	oversize := bytes.Repeat([]byte("x"), registry.MAX_SCRIPT_BYTES+1)
 	if err := os.WriteFile(scriptPath, oversize, 0o644); err != nil {

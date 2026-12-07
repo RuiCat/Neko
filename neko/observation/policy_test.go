@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 func TestMatchPattern(t *testing.T) {
@@ -96,7 +98,7 @@ func TestParsePolicyRejectsBrokenJSON(t *testing.T) {
 }
 
 func TestLoadPolicyMissingFileFallsBackToDefault(t *testing.T) {
-	policy, err := LoadPolicy(filepath.Join(t.TempDir(), "missing.json"))
+	policy, err := LoadPolicy(osfs.New(t.TempDir()), "missing.json")
 	if err != nil {
 		t.Fatalf("缺文件不应报错: %v", err)
 	}
@@ -112,7 +114,7 @@ func TestLoadPolicyReadsFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte(payload), 0o644); err != nil {
 		t.Fatalf("写策略文件失败: %v", err)
 	}
-	policy, err := LoadPolicy(path)
+	policy, err := LoadPolicy(osfs.New(filepath.Dir(path)), filepath.Base(path))
 	if err != nil {
 		t.Fatalf("读取策略失败: %v", err)
 	}

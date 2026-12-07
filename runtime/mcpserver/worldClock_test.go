@@ -9,6 +9,8 @@ import (
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/neko/script"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 // newClockFixture builds a server whose store owns one 世界 entity with a
@@ -31,7 +33,7 @@ func newClockFixture(t *testing.T, worldTime string) (*Server, *entity.Entity, s
 		t.Fatalf("create world: %v", err)
 	}
 	machine := engine.New(store)
-	reg, err := registry.New(store, machine, filepath.Join(t.TempDir(), "scripts.json"), t.TempDir())
+	reg, err := registry.New(store, machine, osfs.New(t.TempDir()), "scripts.json", ".")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
@@ -119,7 +121,7 @@ func TestAdvanceWorldClockMissingWorldIsNoop(t *testing.T) {
 		t.Fatalf("load store: %v", err)
 	}
 	machine := engine.New(store)
-	reg, err := registry.New(store, machine, filepath.Join(t.TempDir(), "scripts.json"), t.TempDir())
+	reg, err := registry.New(store, machine, osfs.New(t.TempDir()), "scripts.json", ".")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

@@ -12,6 +12,8 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/neko/events"
 	"github.com/RuiCat/Neko/neko/function"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 // loadRepoScripts bootstraps every .neko under <repo>/scripts in dependency
@@ -50,7 +52,7 @@ func loadRepoScripts(t *testing.T, store RegistryStore, machine RegistryEngine, 
 		}
 		return files[i] < files[j]
 	})
-	reg, err := New(store, machine, filepath.Join(dataDir, "scripts.json"), dataDir)
+	reg, err := New(store, machine, osfs.New(dataDir), "scripts.json", ".")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
