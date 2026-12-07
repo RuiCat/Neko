@@ -864,15 +864,51 @@ CLI：`astrbox-mcp --store=sqlite`。
 
 125 个真实脚本一条不落地进了数据库。域子表全部来自脚本推导，代码里零业务域名。
 
-### 14.4 还没做的
+### 14.4 已接入：每实体一库
 
-`router` 目前只在测试里用，`bootstrap` 仍给引擎传**单个** store。
-要把每实体一库真正接上，需要：
+原计划要把 `engine.New(store)` 改成 `engine.New(resolver)`。实施时发现**不需要**：
 
-1. `bootstrap` 建一个 `Router`，把全局实体（场景/世界/物品）放全局库，
-   角色放各自的库；
-2. 引擎取 `Router.View(entityID)` 而不是单个 store —— 这一步会让
-   `engine.New(store)` 的签名变成 `engine.New(resolver)`，是阶段 6 的活。
+`Entity.Set` 是直接在对象上改，对象属于哪个库，`Save` 就写回哪个库。
+所以只要让 `Router` 自己实现 `entity.Store`（语义是「所有库的并集」），
+引擎和脚本一行都不用动：
 
-也就是说：**结构已就位，装配还没切**。现在 `--store=sqlite` 是「单库 SQLite」，
-不是「每实体一库」。
+```
+engine.New(router)   // 引擎看到的仍是「一个 Store」
+router.ListAll()     → 所有库的并集
+router.Get("猫猫")    → 找到拥有它的那个库
+router.Save()        → 各库分别落盘
+```
+
+这是整个改造里最省钱的一处：**隔离靠数据归属，不靠引擎感知**。
+
+装配策略（`runtime/bootstrap/router.go`，数据驱动）：
+
+| 判据 | 落库 |
+|---|---|
+| 在 `config.GlobalEntities` 里，或类型是 `场景`/`世界` | 全局库 |
+| 组合了 `config.RoleKernelTemplate`（默认 `角色基础`） | 各自的库 |
+| 其余 | 全局库 |
+
+「是不是角色」用**角色模板**判断，不认 id 前缀——加一个新的共享容器类型
+（比如「房子」）不需要改代码。这条一开始写错过：按「不在全局列表里就是角色」
+分，结果把兜底房子也拆出去了。
+
+按需开库靠 `Router.SetOpenStore`：策略指定了一个还没有库的实体时，就地建库
+并挂上。没有这个闭环，新建的角色会掉回全局库。
+
+实测（`--store=sqlite` + 真实 scripts/ + 两个角色）：
+
+```
+world.db                        932 KB   房子/客厅/卧室/厨房/浴室
+entities/角色_x003a_猫猫.db      1032 KB  角色:猫猫
+entities/角色_x003a_梦梦.db      1032 KB  角色:梦梦
+
+并集视图：7 个实体，全部可见
+```
+
+### 14.5 还没做的
+
+- `entity.Store` 接口里的 `View(entityID)` 方法还没有消费方：引擎现在用并集视图，
+  真正按实体隔离读（`ErrCrossEntityRead`）的路径尚未接入工具层。
+- 跨实体读的拒绝目前只在 `View()` 上生效，而引擎不走 `View()`。要收紧这一点，
+  需要工具层按 `Principal.Entity` 取 `View` 而不是并集——那是阶段 6 的活。

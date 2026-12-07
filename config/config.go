@@ -81,6 +81,11 @@ type Config struct {
 	// this tick advanced. The tick writes it before rules run, so every
 	// time-driven script reads one value. Data-overridable.
 	ElapsedMinutePath string `json:"elapsed_minute_path"`
+	// RoleKernelTemplate is the template name every character composes. The
+	// storage router uses it to decide "is this a character" (characters get
+	// their own database, shared things stay in the global one). Data, not
+	// source: renaming the bundled template only needs a config change.
+	RoleKernelTemplate string `json:"role_kernel_template"`
 	// Persona is the fallback system persona for the local chat command.
 	// Data, not source: empty means a neutral one-line default.
 	Persona string `json:"persona"`
@@ -127,6 +132,7 @@ func Default() Config {
 		WorldPhasePath:       "状态.阶段",
 		WorldStepPath:        "状态.每tick分钟",
 		ElapsedMinutePath:    "代谢.流逝分钟",
+		RoleKernelTemplate:   "角色基础",
 		FallbackHouse:        "房子",
 		FallbackRoom:         "客厅",
 		FallbackRooms: []FallbackRoom{

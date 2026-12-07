@@ -3,6 +3,7 @@ package router
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"sync"
 
@@ -16,9 +17,12 @@ var ErrCrossEntityRead = errors.New("router: 跨实体读取被拒绝")
 
 // Router resolves entityID → the two stores that make up its view.
 type Router struct {
-	mu    sync.RWMutex
-	world entity.Store
-	own   map[string]entity.Store
+	mu       sync.RWMutex
+	world    entity.Store
+	own      map[string]entity.Store
+	pick     CreateIn
+	open     func(entityID string) (entity.Store, error)
+	onCreate func(*entity.Entity)
 }
 
 // New builds a router over one global store.
@@ -31,6 +35,12 @@ func (r *Router) Attach(entityID string, store entity.Store) {
 	r.mu.Lock()
 	r.own[entityID] = store
 	r.mu.Unlock()
+	r.attachHook(store)
+}
+
+// entityNotFound is the shared not-found error.
+func entityNotFound(id string) error {
+	return fmt.Errorf("%w: 实体 '%s'", fs.ErrNotExist, id)
 }
 
 // Detach removes one entity's store.

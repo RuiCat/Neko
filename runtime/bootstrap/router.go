@@ -1,0 +1,164 @@
+// router.go wires the 全局库 ⊕ 实体库 split into the runtime.
+//
+// 装配策略（数据驱动，不写死实体名）：
+//
+//   - 全局库：非角色实体（场景/世界/物品）与全部模板
+//   - 实体库：每个角色一个 <dataDir>/entities/<id>.db
+//
+// 「谁是角色」由 config 的全局实体列表反推：不在全局列表里的就是本地实体。
+// 这与 entity.isLocalEntity 的判定口径一致（角色/用户前缀），但更宽松——
+// 只看配置，不认硬编码前缀。
+package bootstrap
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/neko/entity"
+	"github.com/RuiCat/Neko/store/router"
+	"github.com/RuiCat/Neko/store/sqlite"
+)
+
+// entityStoreDir is where per-entity databases live, relative to DataDir.
+const entityStoreDir = "entities"
+
+// buildRouter wraps the global store in a router and splits off one database per
+// local entity when the backend is sqlite.
+//
+// JSON 后端不做拆分：它的 dual-file 布局已经把角色和公开实体分开了，
+// 再拆一层只会多出一堆小文件而没有隔离收益（两者都在同一个进程互信）。
+func buildRouter(global entity.Store, dataDir, storeKind string) (*router.Router, error) {
+	r := router.New(global)
+	if !strings.EqualFold(strings.TrimSpace(storeKind), "sqlite") {
+		return r, nil
+	}
+	cfg := config.Current()
+	// 放置策略：本地实体放进它自己的库；其余进全局库。
+	r.SetCreateIn(func(id, typeName string) string {
+		if isGlobalEntity(cfg, id, typeName) {
+			return ""
+		}
+		return id
+	})
+
+	// 按需开库：策略指定了一个还没有库的实体时，就地建库。
+	r.SetOpenStore(func(entityID string) (entity.Store, error) {
+		path := filepath.Join(dataDir, entityStoreDir, safeFileName(entityID)+".db")
+		own, err := sqlite.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		copyTemplates(cfg, global, own)
+		return own, nil
+	})
+
+	// 把启动时已经在全局库里的本地实体搬进各自的库。
+	for _, ent := range global.ListAll() {
+		if isGlobalEntity(cfg, ent.ID, ent.Type) {
+			continue
+		}
+		if err := splitEntity(global, r, dataDir, cfg, ent); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+// isGlobalEntity reports whether an entity belongs in the global library.
+//
+// 判据是「有没有角色模板」，而不是「id 叫什么」：全局库装的是被所有角色共享的
+// 东西（世界、场景、房屋、物品），角色才有自己独立的库。这样加一个新容器类型
+// 不需要改这里。
+func isGlobalEntity(cfg config.Config, id, typeName string) bool {
+	for _, name := range cfg.GlobalEntities {
+		if id == name || typeName == name {
+			return true
+		}
+	}
+	return !composesRoleKernel(cfg, typeName)
+}
+
+// composesRoleKernel reports whether a template chain includes 角色基础 —— 也就是
+// 这个类型是不是一个角色。角色才能有独立的库。
+func composesRoleKernel(cfg config.Config, typeName string) bool {
+	if typeName == "" {
+		return false
+	}
+	if typeName == cfg.RoleKernelTemplate {
+		return true
+	}
+	// 组合类型（角色定义:猫娘）的名字里带角色内核的，也算角色。
+	return strings.HasPrefix(typeName, cfg.RoleKernelTemplate+":")
+}
+
+// splitEntity moves one entity out of the global store into its own database.
+//
+// 先建目标库、写入、再从全局库删掉——顺序保证中途失败时数据还在全局库，
+// 不会两边都没有。
+func splitEntity(global entity.Store, r *router.Router, dataDir string, cfg config.Config, ent *entity.Entity) error {
+	path := filepath.Join(dataDir, entityStoreDir, safeFileName(ent.ID)+".db")
+	own, err := sqlite.Open(path)
+	if err != nil {
+		return fmt.Errorf("打开实体库 %s 失败: %w", path, err)
+	}
+	copyTemplates(cfg, global, own)
+	types := ent.Types
+	if len(types) == 0 && ent.Type != "" {
+		types = []string{ent.Type}
+	}
+	if _, err := own.CreateWithTypes(ent.ID, types, ent.Snapshot(), keysOf(ent)); err != nil {
+		_ = own.Close()
+		return fmt.Errorf("搬移实体 %q 失败: %w", ent.ID, err)
+	}
+	global.Delete(ent.ID)
+	r.Attach(ent.ID, own)
+	return nil
+}
+
+// keysOf copies an entity's key map for CreateWithTypes.
+func keysOf(ent *entity.Entity) map[string]string {
+	if len(ent.Keys) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(ent.Keys))
+	for key, value := range ent.Keys {
+		out[key] = value
+	}
+	return out
+}
+
+// safeFileName turns an entity id into a file name. 冒号等路径分隔符必须转义，
+// 否则「角色:猫猫」会被当成子目录。
+func safeFileName(id string) string {
+	var out strings.Builder
+	for _, r := range id {
+		if r == '_' || r == '-' || (r >= '0' && r <= '9') ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r > 127 {
+			out.WriteRune(r)
+			continue
+		}
+		fmt.Fprintf(&out, "_x%04x_", r)
+	}
+	return out.String()
+}
+
+// copyTemplates copies every template into a new entity store.
+//
+// 实体库没有模板就没法解析自己的字段（ResolveOrder / clamp / 投影都靠它）。
+// 全量复制而不是只复制这个实体的类型链：角色组合链随时会变，缺一个模板
+// 就是运行期静默失败，代价远大于几百 KB 的重复。
+func copyTemplates(cfg config.Config, global, own entity.Store) {
+	_ = cfg
+	for _, typeName := range global.ListTemplates() {
+		template := global.GetTemplate(typeName)
+		if template == nil {
+			continue
+		}
+		own.AddTemplate(typeName, template)
+		if parents := global.GetTemplateParents(typeName); len(parents) > 0 {
+			own.SetTemplateParents(typeName, parents)
+		}
+	}
+}

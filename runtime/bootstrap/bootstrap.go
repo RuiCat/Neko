@@ -119,7 +119,12 @@ func New(options Options) (*Runtime, error) {
 		return nil, fmt.Errorf("配置无效: %v", err)
 	}
 
-	store, err := openStore(options)
+	global, err := openStore(options)
+	if err != nil {
+		return nil, err
+	}
+	// 每实体一库：全局库管场景/世界/物品与模板，角色各有一个库。
+	store, err := buildRouter(global, options.DataDir, options.StoreKind)
 	if err != nil {
 		return nil, err
 	}
