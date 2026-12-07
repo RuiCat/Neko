@@ -954,3 +954,40 @@ Router.View(Principal.Entity)   ← 只看到自己 + 全局库
 - `Principal.Scopes` 已定义但未在工具上强制：`Allows(group)` 还没有调用方。
 - 认证默认是「信任头」：`http_token` 非空时校验 key，否则不校验。
   真正对外部署需要接入更完整的凭据管理。
+
+### 14.8 调用链改为中间件链式注册
+
+上一版把「Principal → 视图」写死在 `mcpserver.resolveStore` 里，每个工具自己调。
+这带来两个问题：工具容易漏（实测只有 4 个工具走对），且 `mcpserver` 内置了
+resolver/router 的装配知识，分层上不该由它决定。
+
+现在改成**业务代码在装配时链式注册中间件**：
+
+```go
+// runtime/bootstrap（业务装配）
+server.Use(
+    nekomcp.AuthMiddleware(headerResolver()),          // 头 → Principal
+    mcpserver.ScopeMiddleware(func(p nekomcp.Principal) entity.Store {
+        return r.Router.View(p.Entity)                  // Principal → 库
+    }),
+)
+```
+
+工具侧只读 ctx：
+
+```go
+store := s.resolveStore(ctx)   // 优先取中间件注入的 scope，缺省回落
+```
+
+三层职责因此彻底分开：
+
+| 层 | 做什么 | 代价 |
+|---|---|---|
+| `mcp` 框架 | 提供 `Use()` 累积中间件、`WithScope`/`ScopeFrom` 通用槽位 | 不认识实体与存储 |
+| `mcpserver` | 提供 `ScopeMiddleware` 与 `resolveStore` 读取优先级 | 不认识具体装配策略 |
+| `bootstrap` | 决定「哪个 Principal 看哪个库」 | 不碰 HTTP 与 MCP 细节 |
+
+框架层的 scope 槽位是 `any`：`WithScope(ctx, 任意值)`，框架不解释它。
+这样 `mcp` 保持零业务依赖，而业务代码想往 ctx 里挂什么都可以。
+
+中间件顺序有测试固定：先注册的先执行，第二段能看到第一段塞进 ctx 的值。

@@ -42,8 +42,23 @@ type Entry struct {
 }
 
 // Registry collects capability sets and binds a chosen subset to a server.
+//
+// 它还累积中间件：认证、作用域注入这些横切逻辑由业务代码在装配时链式注册，
+// 框架只负责按注册顺序套在方法处理器外面。
 type Registry struct {
-	entries []Entry
+	entries    []Entry
+	middleware []sdk.Middleware
+}
+
+// Use appends middleware. 后注册的在内层，与 SDK 的 AddReceivingMiddleware
+// 语义一致（先注册的先执行）。
+func (r *Registry) Use(middleware ...sdk.Middleware) *Registry {
+	for _, mw := range middleware {
+		if mw != nil {
+			r.middleware = append(r.middleware, mw)
+		}
+	}
+	return r
 }
 
 // NewRegistry returns an empty registry.
@@ -113,6 +128,9 @@ func (r *Registry) Bind(options *sdk.ServerOptions, enabled ...Group) (*sdk.Serv
 		if wanted[entry.Group] {
 			entry.Register(server)
 		}
+	}
+	if len(r.middleware) > 0 {
+		server.AddReceivingMiddleware(r.middleware...)
 	}
 	return server, nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/RuiCat/Neko/config"
+	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/neko/diagnostics"
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
@@ -324,9 +325,20 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 		Store: r.Store, Machine: r.Machine, Experts: r.Experts, DataDir: r.DataDir,
 	})
 	server.SetEmoteClient(emote.NewClient(emote.Config{Dir: r.EmoteDir}))
-	// 连接绑定：请求头里的 X-Neko-Entity 决定这次调用看哪个库。
+	// 调用链在装配处组合：认证把请求头变成 Principal，作用域把 Principal
+	// 变成「这次调用能看哪个库」，最后才进工具。
+	// 两段都是中间件，业务代码注册；框架本身不认识实体与存储。
+	server.Use(
+		nekomcp.AuthMiddleware(headerResolver()),
+		mcpserver.ScopeMiddleware(func(principal nekomcp.Principal) entity.Store {
+			if !principal.HasEntity() || r.Router == nil {
+				return nil // 未绑定：留给 resolveStore 回落到并集视图
+			}
+			return r.Router.View(principal.Entity)
+		}),
+	)
+	// 权限判定还要用 router 判断「这个实体在谁的库里」。
 	server.SetRouter(r.Router)
-	server.SetResolver(headerResolver())
 	return server
 }
 
