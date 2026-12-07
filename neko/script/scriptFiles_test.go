@@ -8,6 +8,8 @@ import (
 
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 const baseScript = `@定义 角色基础 {
@@ -23,7 +25,7 @@ func newScriptFileRegistry(t *testing.T) (*Registry, string, string) {
 	if err := store.Load(); err != nil {
 		t.Fatalf("load store: %v", err)
 	}
-	reg, err := New(store, engine.New(store), filepath.Join(dataDir, "scripts.json"), scriptsDir)
+	reg, err := New(store, engine.New(store), osfs.New(dataDir), "scripts.json", ".")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
@@ -129,24 +131,25 @@ func TestWriteScriptInvalidName(t *testing.T) {
 	}
 }
 
-func TestWriteScriptRejectsSymlink(t *testing.T) {
-	reg, dataDir, scriptsDir := newScriptFileRegistry(t)
+func TestWriteScriptRejectsEscapingName(t *testing.T) {
+	// 虚拟树没有符号链接，所以历史上「拒绝写 symlink」那条用例没有意义了。
+	// 现在真正要防的是名字越界：写成 ../x 会被 vfs 的 ErrInvalidPath 拒绝，
+	// 或者被 safeSourcePath 的目录前缀校验拦住。
+	reg, dataDir, _ := newScriptFileRegistry(t)
 	outside := filepath.Join(dataDir, "target.neko")
 	if err := os.WriteFile(outside, []byte("original"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(scriptsDir, "evil.neko")); err != nil {
-		t.Skipf("symlink unsupported: %v", err)
-	}
-	result := reg.WriteScript("evil", baseScript, "")
-	if result.OK {
-		t.Fatal("symlink write succeeded")
+	for _, name := range []string{"../target", "..", "a/../../target"} {
+		if result := reg.WriteScript(name, baseScript, ""); result.OK {
+			t.Fatalf("越界名字 %q 不该写入成功", name)
+		}
 	}
 	raw, err := os.ReadFile(outside)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(raw) != "original" {
-		t.Fatalf("symlink target overwritten: %q", raw)
+		t.Fatalf("越界写入改动了外部文件: %q", raw)
 	}
 }

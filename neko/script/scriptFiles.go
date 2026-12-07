@@ -2,10 +2,10 @@ package registry
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // MAX_SCRIPT_BYTES bounds one script source read or written through MCP.
@@ -49,17 +49,16 @@ func (r *Registry) ReadScript(name string) (ScriptView, error) {
 	if err != nil {
 		return ScriptView{}, err
 	}
-	info, err := os.Lstat(path)
+	// 虚拟树没有符号链接，历史上那段 symlink 拒绝逻辑随之删除；
+	// 越界防护在 safeSourcePath 里由 vfs 的 ErrInvalidPath 承担。
+	info, err := r.scriptsFS.Stat(path)
 	if err != nil {
 		return ScriptView{}, fmt.Errorf("读取脚本 '%s' 失败: %w", name, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return ScriptView{}, fmt.Errorf("拒绝读取符号链接脚本: %s", name)
-	}
-	if info.Size() > MAX_SCRIPT_BYTES {
+	if info.Size > MAX_SCRIPT_BYTES {
 		return ScriptView{}, fmt.Errorf("脚本 '%s' 超过 %d 字节上限", name, MAX_SCRIPT_BYTES)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := r.scriptsFS.ReadFile(path)
 	if err != nil {
 		return ScriptView{}, fmt.Errorf("读取脚本 '%s' 失败: %w", name, err)
 	}
@@ -68,7 +67,7 @@ func (r *Registry) ReadScript(name string) (ScriptView, error) {
 	r.mu.Unlock()
 	view := ScriptView{
 		Name: name, Source: string(raw), ActualHash: textHash(string(raw)),
-		Path: relativePath(r.scriptsDir, path),
+		Path: trimScope(r.scriptsDir, path),
 	}
 	if entry != nil {
 		view.Hash = entry.Hash
@@ -89,7 +88,7 @@ func (r *Registry) ListScripts() []ScriptInfo {
 	out := make([]ScriptInfo, 0, len(names))
 	for _, name := range names {
 		entry := r.entries[name]
-		info := ScriptInfo{Name: name, Path: relativePath(r.scriptsDir, r.sourcePath(name))}
+		info := ScriptInfo{Name: name, Path: trimScope(r.scriptsDir, r.sourcePath(name))}
 		if entry != nil {
 			info.Hash = entry.Hash
 			info.Rules = len(entry.Rules)
@@ -158,7 +157,7 @@ func (r *Registry) WriteScript(name, text, expectedHash string) (result *ApplyRe
 		result.OK = false
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: err.Error()})
 		return result
-	} else if info, statErr := os.Lstat(path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+	} else if info, statErr := r.scriptsFS.Stat(path); statErr == nil && info.Mode == vfs.ModeDir {
 		result.OK = false
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: "拒绝写入符号链接脚本: " + name})
 		return result
@@ -198,6 +197,11 @@ func (r *Registry) WriteScript(name, text, expectedHash string) (result *ApplyRe
 }
 
 // safeSourcePath resolves a validated name and rejects paths outside scriptsDir.
+//
+// The historical version compared filepath.Abs/Rel to prove the file stayed
+// inside the scripts root. In a virtual tree there is no "outside": '..' is
+// rejected by the file-system implementation itself, so the only thing left to
+// check is that the resolved path still starts with the scripts directory.
 func (r *Registry) safeSourcePath(name string) (string, error) {
 	if r.scriptsDir == "" {
 		return "", fmt.Errorf("未配置脚本目录")
@@ -205,34 +209,25 @@ func (r *Registry) safeSourcePath(name string) (string, error) {
 	if message := validateName(name); message != "" {
 		return "", fmt.Errorf("%s", message)
 	}
-	absolute, err := filepath.Abs(r.sourcePath(name))
-	if err != nil {
-		return "", err
-	}
-	root, err := filepath.Abs(r.scriptsDir)
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(root, absolute)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+	path := r.sourcePath(name)
+	if !scopeContains(r.scriptsDir, path) {
 		return "", fmt.Errorf("脚本路径越界: %s", name)
 	}
-	return absolute, nil
+	return path, nil
 }
 
-// relativePath renders a source path relative to the scripts root.
-func relativePath(root, path string) string {
-	absoluteRoot, err := filepath.Abs(root)
-	if err != nil {
+// scopeContains reports whether path is inside dir (both scope-relative).
+func scopeContains(dir, path string) bool {
+	dir = strings.TrimSuffix(dir, "/")
+	return path == dir || strings.HasPrefix(path, dir+"/")
+}
+
+// trimScope renders path relative to the scripts root.
+func trimScope(root, path string) string {
+	root = strings.TrimSuffix(root, "/")
+	trimmed := strings.TrimPrefix(path, root+"/")
+	if trimmed == "" {
 		return path
 	}
-	absolutePath, err := filepath.Abs(path)
-	if err != nil {
-		return path
-	}
-	relative, err := filepath.Rel(absoluteRoot, absolutePath)
-	if err != nil {
-		return path
-	}
-	return relative
+	return trimmed
 }

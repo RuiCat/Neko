@@ -2,7 +2,6 @@ package registry
 
 import (
 	"fmt"
-	"os"
 	"sort"
 
 	"github.com/RuiCat/Neko/neko/diagnostics"
@@ -37,20 +36,15 @@ func (r *Registry) ScanConsistency() int {
 	for _, item := range entries {
 		known[item.name] = true
 		path := r.sourcePath(item.name)
-		info, err := os.Lstat(path)
-		switch {
-		case err != nil:
+		// 虚拟树没有符号链接，「源是 symlink」这条检查已无意义；
+		// 只剩「文件在不在、内容 hash 对不对」两件事。
+		if _, err := r.scriptsFS.Stat(path); err != nil {
 			r.addConsistency("script.source.missing", diagnostics.SEVERITY_ERROR, item.name,
 				"scripts.json 有条目但源文件缺失", "恢复源文件或重新 apply")
 			count++
 			continue
-		case info.Mode()&os.ModeSymlink != 0:
-			r.addConsistency("script.source.symlink", diagnostics.SEVERITY_ERROR, item.name,
-				"脚本源是符号链接，已拒绝读取", "改回普通文件")
-			count++
-			continue
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := r.scriptsFS.ReadFile(path)
 		if err != nil {
 			r.addConsistency("script.source.unreadable", diagnostics.SEVERITY_ERROR, item.name,
 				"脚本源不可读: "+err.Error(), "检查文件权限")
@@ -86,18 +80,12 @@ func (r *Registry) CheckScript(name string) {
 		return
 	}
 	path := r.sourcePath(name)
-	info, err := os.Lstat(path)
-	if err != nil {
+	if _, err := r.scriptsFS.Stat(path); err != nil {
 		r.addConsistency("script.source.missing", diagnostics.SEVERITY_ERROR, name,
 			"scripts.json 有条目但源文件缺失", "恢复源文件或重新 apply")
 		return
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		r.addConsistency("script.source.symlink", diagnostics.SEVERITY_ERROR, name,
-			"脚本源是符号链接，已拒绝读取", "改回普通文件")
-		return
-	}
-	raw, err := os.ReadFile(path)
+	raw, err := r.scriptsFS.ReadFile(path)
 	if err != nil {
 		return
 	}

@@ -88,13 +88,17 @@ func TestTickBusyImmediate409(t *testing.T) {
 
 // TestTickSaveFailureIsDirty forces a save failure and expects 500 dirty:true.
 //
-// 失败注入不用 chmod：测试以 root 运行时权限位对 root 无效，目录只读也照样能写，
-// 断言会假失败。改成在 atomicWrite 的临时文件位置放一个同名目录——
-// os.OpenFile("entities.json.tmp") 对目录必然返回错误，与运行身份无关。
+// 注入方式随存储实现变过两次：chmod 对 root 无效；放一个 entities.json.tmp
+// 目录曾能卡住 atomicWrite，但现在写盘走 vfs.FS 的 CreateTemp + Rename，
+// 临时名随机、目标是一次 rename 覆盖。所以改成把目标路径本身变成目录——
+// rename 到一个已存在的目录必然失败，与运行身份无关。
 func TestTickSaveFailureIsDirty(t *testing.T) {
 	env := newTestEnv(t, Options{})
 	env.addTransitionRule(t)
-	blocker := filepath.Join(env.dataDir, "entities.json.tmp")
+	blocker := filepath.Join(env.dataDir, "entities.json")
+	if err := os.Remove(blocker); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("clear entity file: %v", err)
+	}
 	if err := os.MkdirAll(blocker, 0o755); err != nil {
 		t.Fatalf("mkdir blocker: %v", err)
 	}

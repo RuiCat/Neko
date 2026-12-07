@@ -8,6 +8,8 @@ import (
 
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 func TestScriptOrderPreserved(t *testing.T) {
@@ -21,7 +23,7 @@ func TestScriptOrderPreserved(t *testing.T) {
 	if err := store.Load(); err != nil {
 		t.Fatal(err)
 	}
-	reg, err := New(store, engine.New(store), registryPath, filepath.Join(dir, "scripts"))
+	reg, err := New(store, engine.New(store), osfs.New(dir), "scripts.json", ".")
 	if err != nil {
 		t.Fatal(err)
 	}

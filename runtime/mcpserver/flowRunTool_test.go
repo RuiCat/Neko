@@ -20,6 +20,8 @@ import (
 	"github.com/RuiCat/Neko/neko/function"
 	"github.com/RuiCat/Neko/neko/script"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 // flowFixture is one temp data dir holding the cropped K1 document, one actor
@@ -108,7 +110,7 @@ func newFlowFixture(t *testing.T) *flowFixture {
 		t.Fatalf("create material: %v", err)
 	}
 	machine := engine.New(store)
-	reg, err := registry.New(store, machine, filepath.Join(t.TempDir(), "scripts.json"), t.TempDir())
+	reg, err := registry.New(store, machine, osfs.New(t.TempDir()), "scripts.json", ".")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
@@ -511,7 +513,11 @@ func TestFlowRunThenTick(t *testing.T) {
 	funcs := function.New(store)
 	machine.SetFuncCaller(funcs)
 	system := events.NewSystem(store, funcs)
-	reg, err := registry.New(store, machine, filepath.Join(dataDir, "scripts.json"), filepath.Join("..", "..", "scripts"))
+	// 注册表在 dataDir，脚本源在仓库的 scripts/：两个作用域分开。
+	reg, err := registry.New(store, machine, osfs.New(dataDir), "scripts.json", "/")
+	if err == nil {
+		reg.SetScriptsFS(osfs.New(filepath.Join("..", "..", "scripts")))
+	}
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

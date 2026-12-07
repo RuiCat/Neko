@@ -6,6 +6,8 @@ package observation
 import (
 	"encoding/json"
 	"os"
+
+	"github.com/RuiCat/Neko/vfs"
 )
 
 const (
@@ -58,8 +60,8 @@ func DefaultPolicy() *Policy {
 // LoadPolicy reads the policy file. A missing file yields the neutral built-in
 // policy (no path rules) and no error; a malformed file yields the neutral
 // policy and an error so the caller can log it and keep serving.
-func LoadPolicy(path string) (*Policy, error) {
-	raw, err := os.ReadFile(path)
+func LoadPolicy(fs vfs.FS, path string) (*Policy, error) {
+	raw, err := fs.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return DefaultPolicy(), nil

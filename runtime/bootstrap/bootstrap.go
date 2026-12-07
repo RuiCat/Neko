@@ -30,6 +30,7 @@ import (
 	"github.com/RuiCat/Neko/store/hardstate"
 	"github.com/RuiCat/Neko/store/journal"
 	"github.com/RuiCat/Neko/store/sessionboard"
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 // Options selects the runtime locations. Empty strings follow the historical
@@ -129,7 +130,12 @@ func New(options Options) (*Runtime, error) {
 		machine.AddRules(rules)
 	}
 
-	reg, err := registry.New(store, machine, filepath.Join(options.DataDir, "scripts.json"), options.ScriptsDir)
+	// 两个作用域：scripts.json 落在数据目录，脚本源在 ScriptsDir。
+	// 分开是有意的——注册表是派生索引，源是版本化内容，它们的生命周期不同。
+	reg, err := registry.New(store, machine, store.FileSystem(), "scripts.json", "/")
+	if err == nil && options.ScriptsDir != "" {
+		reg.SetScriptsFS(osfs.New(options.ScriptsDir))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("加载脚本注册表失败: %v", err)
 	}
@@ -186,7 +192,7 @@ func New(options Options) (*Runtime, error) {
 	// Observation v2 replaces the per-entity event boards: one append-only
 	// stream per scope, filtered at read time by observation.json.
 	observations := observation.NewBus()
-	observationPolicy, policyErr := observation.LoadPolicy(filepath.Join(options.DataDir, "observation.json"))
+	observationPolicy, policyErr := observation.LoadPolicy(store.FileSystem(), "observation.json")
 	if policyErr != nil {
 		log.Printf("astrbox: 观察策略解析失败（按内置策略继续）: %v", policyErr)
 	}

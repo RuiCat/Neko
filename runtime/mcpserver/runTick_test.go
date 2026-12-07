@@ -16,6 +16,8 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/neko/script"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 type tickFixture struct {
@@ -37,7 +39,7 @@ func newTickFixture(t *testing.T) *tickFixture {
 		t.Fatalf("create entity: %v", err)
 	}
 	machine := engine.New(store)
-	reg, err := registry.New(store, machine, filepath.Join(t.TempDir(), "scripts.json"), t.TempDir())
+	reg, err := registry.New(store, machine, osfs.New(t.TempDir()), "scripts.json", ".")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

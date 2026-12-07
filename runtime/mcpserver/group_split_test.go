@@ -9,6 +9,8 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 	registry "github.com/RuiCat/Neko/neko/script"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 // TestGroupsAreSwitchable proves the split is real: binding a subset produces a
@@ -19,7 +21,7 @@ func TestGroupsAreSwitchable(t *testing.T) {
 		t.Fatalf("load: %v", err)
 	}
 	machine := engine.New(store)
-	reg, err := registry.New(store, machine, t.TempDir()+"/scripts.json", t.TempDir())
+	reg, err := registry.New(store, machine, osfs.New(t.TempDir()), "scripts.json", ".")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

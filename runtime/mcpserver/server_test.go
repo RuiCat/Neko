@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +14,8 @@ import (
 	"github.com/RuiCat/Neko/neko/function"
 	"github.com/RuiCat/Neko/neko/script"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 func newTestServer(t *testing.T) (*Server, func()) {
@@ -24,7 +25,7 @@ func newTestServer(t *testing.T) (*Server, func()) {
 		t.Fatalf("load store: %v", err)
 	}
 	machine := engine.New(store)
-	reg, err := registry.New(store, machine, filepath.Join(t.TempDir(), "scripts.json"), filepath.Join(t.TempDir(), "scripts"))
+	reg, err := registry.New(store, machine, osfs.New(t.TempDir()), "scripts.json", "scripts")
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

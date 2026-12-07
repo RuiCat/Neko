@@ -11,6 +11,8 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/neko/events"
 	"github.com/RuiCat/Neko/neko/function"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 func TestReplayAllScripts(t *testing.T) {
@@ -28,7 +30,11 @@ func TestReplayAllScripts(t *testing.T) {
 	funcs := function.New(store)
 	system := events.NewSystem(store, funcs)
 	machine.SetFuncCaller(funcs)
-	reg, err := New(store, machine, filepath.Join(dataDir, "scripts.json"), scriptsDir)
+	reg, err := New(store, machine, osfs.New(dataDir), "scripts.json", ".")
+	if err == nil {
+		// 脚本源与注册表分属两个作用域：注册表在 dataDir，源在 scriptsDir。
+		reg.SetScriptsFS(osfs.New(scriptsDir))
+	}
 	if err == nil {
 		reg.SetFunctionSink(system)
 	}

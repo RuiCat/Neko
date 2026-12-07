@@ -8,6 +8,8 @@ import (
 
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
+
+	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
 func TestBootstrapFromSources(t *testing.T) {
@@ -30,7 +32,10 @@ func TestBootstrapFromSources(t *testing.T) {
 	if err := store.Load(); err != nil {
 		t.Fatal(err)
 	}
-	reg, err := New(store, engine.New(store), filepath.Join(dataDir, "scripts.json"), scriptsDir)
+	reg, err := New(store, engine.New(store), osfs.New(dataDir), "scripts.json", ".")
+	if err == nil {
+		reg.SetScriptsFS(osfs.New(scriptsDir))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
