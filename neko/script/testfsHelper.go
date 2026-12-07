@@ -1,4 +1,4 @@
-// testfs_helper.go gives tests (and callers migrating off raw paths) a way to
+// testfsHelper.go gives tests (and callers migrating off raw paths) a way to
 // keep using one on-disk directory for both the registry file and the script
 // sources.
 package registry
