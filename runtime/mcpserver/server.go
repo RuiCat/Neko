@@ -214,6 +214,10 @@ func (s *Server) Registry() *nekomcp.Registry {
 	reg.AddGroup(nekomcp.GroupEngine, "keys", s.addKeyTools)
 	reg.AddGroup(nekomcp.GroupScript, "script", s.addScriptTools)
 	reg.AddGroup(nekomcp.GroupScript, "script_file", s.addScriptFileTools)
+	// 脚本重载：把磁盘上改过的内容重新装进运行态，省掉重启。
+	reg.AddGroup(nekomcp.GroupScript, "script_reload", s.addScriptReloadTool)
+	// 模板对齐：把内核新增的字段补到老实体身上（启动时也自动跑一次）。
+	reg.AddGroup(nekomcp.GroupEngine, "schema_sync", s.addSchemaSyncTool)
 	reg.AddGroup(nekomcp.GroupPersona, "training", s.addTrainingTools)
 	reg.AddGroup(nekomcp.GroupPipeline, "flow", s.addFlowTool)
 	reg.AddGroup(nekomcp.GroupPipeline, "ops", s.addOpsTools)

@@ -218,6 +218,27 @@ func New(options Options) (*Runtime, error) {
 				len(seeded.Replayed), len(seeded.Failed))
 		}
 	}
+	// 模板对齐：把内核新增的字段补到老实例身上。
+	//
+	// 必须在重放之后：重放会把最新模板装进 store，对齐才有依据。
+	// 漏掉这一步的后果没有报错——规则里读不到的路径只是「条件不成立」，
+	// 于是那条规则永远不触发，日志一片干净。实测加 判定阈值.饥饿档 时
+	// 猫猫身上没有这个字段，饿了 12 小时状态仍是「正常」。
+	if syncReport, syncErr := entity.SyncAllSchemas(store); syncErr != nil {
+		log.Printf("astrbox: 模板对齐失败（角色可能缺少新字段）: %v", syncErr)
+	} else if syncReport.AddedCount > 0 || syncReport.OrphanedCount > 0 {
+		log.Printf("astrbox: 模板对齐：%d 个实体补了 %d 个字段，%d 个悬空字段（未删除）",
+			len(syncReport.Diffs), syncReport.AddedCount, syncReport.OrphanedCount)
+		for _, diff := range syncReport.Diffs {
+			if len(diff.Added) > 0 && len(diff.Added) <= 6 {
+				log.Printf("astrbox:   %s +%v", diff.EntityID, diff.Added)
+			}
+			if len(diff.Orphaned) > 0 && len(diff.Orphaned) <= 6 {
+				log.Printf("astrbox:   %s 悬空 %v", diff.EntityID, diff.Orphaned)
+			}
+		}
+	}
+
 	log.Printf("astrbox: 实体 %d, 模板 %d, 规则 %d, 脚本 %d (replayed=%d skipped=%d failed=%d)",
 		store.Count(), len(store.ListTemplates()), len(machine.Rules()), len(reg.List()),
 		len(replay.Replayed), len(replay.Skipped), len(replay.Failed))

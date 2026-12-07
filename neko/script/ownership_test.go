@@ -379,3 +379,111 @@ func TestReplayFindsEntityScriptSource(t *testing.T) {
 		t.Fatalf("重放后规则应生效（数=1），实际 %v", got)
 	}
 }
+
+// TestReplayChangedOnlyReloadsModified 是 neko_script_reload 的核心契约：
+// 内容没变的脚本必须跳过（否则每次重载都在重建全部规则），
+// 改过的必须真的重放进去。
+func TestReplayChangedOnlyReloadsModified(t *testing.T) {
+	dir := t.TempDir()
+	store := entity.NewStore(dir)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	machine := engine.New(store)
+	reg, err := New(store, machine, osfs.New(filepath.Join(dir, "registry")), "scripts.json", "/scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.SetEntityScriptsScope(osfs.New(dir), "entities")
+	if _, err := store.CreateWithTypes("角色:猫猫", []string{"角色基础"}, map[string]any{"数": 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 两个脚本，只有一个之后会被改。
+	apply := func(name, text string) {
+		if r := reg.ApplyGlobal(name, text, false); !r.OK {
+			t.Fatalf("apply %s 失败: %+v", name, r.Errors)
+		}
+	}
+	apply("甲", `@规则[$] {
+  id: changedRule
+  $.数 >= 0 {
+    $.数 = 10
+  }
+}`)
+	apply("乙", `@规则[$] {
+  id: unchangedRule
+  $.数 >= 0 {
+    $.数 = 20
+  }
+}`)
+
+	// 第一次：全部内容未变，一个都不该重放。
+	first := reg.ReplayChanged("")
+	if len(first.Replayed) != 0 {
+		t.Fatalf("内容都没变，不该重放任何脚本，实际 %v", first.Replayed)
+	}
+	if len(first.Skipped) != 2 {
+		t.Fatalf("应跳过 2 个，实际 %v", first.Skipped)
+	}
+
+	// 只改「甲」的源文件（模拟外部编辑器 / rsync）。
+	changed := `@规则[$] {
+  id: changedRule
+  $.数 >= 0 {
+    $.数 = 99
+  }
+}`
+	// 走注册表同一条写入路径改写源文件，模拟「外部编辑了磁盘上的脚本」。
+	if err := reg.writeSourceLocked("", "甲", changed); err != nil {
+		t.Fatalf("改写源文件失败: %v", err)
+	}
+
+	second := reg.ReplayChanged("")
+	if len(second.Replayed) != 1 || second.Replayed[0] != "甲" {
+		t.Fatalf("应只重放被改的「甲」，实际 %v（failed=%v）", second.Replayed, second.Failed)
+	}
+	if len(second.Failed) > 0 {
+		t.Fatalf("不该有失败: %v %v", second.Failed, second.Details)
+	}
+
+	// 规则内容确实换成了新值。
+	machine.Tick("")
+	if got := fmt.Sprintf("%v", store.Get("角色:猫猫").Data["数"]); got != "99" {
+		t.Fatalf("重载后应生效新规则（数=99），实际 %v", got)
+	}
+}
+
+// TestReplayChangedScopedToOwner 确认 owner 过滤：重载猫猫的脚本不会动全局。
+func TestReplayChangedScopedToOwner(t *testing.T) {
+	reg, store, _ := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	if r := reg.ApplyGlobal("全局脚本", `@规则[$] {
+  id: globalOnly
+  $.数 >= 0 {
+    $.标记 = "全局"
+  }
+}`, false); !r.OK {
+		t.Fatalf("全局脚本失败: %+v", r.Errors)
+	}
+	if r := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫", Name: "猫猫脚本",
+		Text: `@规则[$] {
+  id: catOnly
+  $.数 >= 0 {
+    $.标记 = "猫猫"
+  }
+}`,
+	}); !r.OK {
+		t.Fatalf("实体脚本失败: %+v", r.Errors)
+	}
+
+	// 只重载猫猫那一层：全局脚本不该出现在这次的范围里。
+	result := reg.ReplayChanged("角色:猫猫")
+	for _, key := range append(result.Replayed, result.Skipped...) {
+		if !strings.HasPrefix(key, "角色:猫猫/") {
+			t.Fatalf("范围外脚本被处理了: %s", key)
+		}
+	}
+}
