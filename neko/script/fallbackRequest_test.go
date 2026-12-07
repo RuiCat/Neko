@@ -180,6 +180,8 @@ func TestFallbackRequestRespectsBusyStates(t *testing.T) {
 		{"有行为", "行为.主动", "吃饭"},
 		{"有规划目标", "规划.目标", "去买菜"},
 		{"剧情事件中", "事件.当前", "事件:生日"},
+		// 深睡要连睡眠债一起设：债还清的角色本来就该醒（bSleepWakeDebt），
+		// 醒了之后被请求是正确行为，不是这条用例想测的东西。
 		{"深睡", "睡眠.状态", "深睡"},
 	}
 	for _, tc := range cases {
@@ -187,6 +189,9 @@ func TestFallbackRequestRespectsBusyStates(t *testing.T) {
 			f := newFallbackFixture(t)
 			f.starve(t)
 			f.set(t, tc.path, tc.value)
+			if tc.name == "深睡" {
+				f.set(t, "睡眠.睡眠债", 60)
+			}
 			f.tick(t, 15)
 			if got := f.text("请求.状态"); got != "空闲" {
 				t.Fatalf("%s=%v 时仍发出了请求（状态 %q）", tc.path, tc.value, got)
@@ -256,6 +261,9 @@ func TestLifeKernelDecaysAndRecovers(t *testing.T) {
 func TestCleanProjectionReachesStatus(t *testing.T) {
 	f := newFallbackFixture(t)
 	f.set(t, "生活.清洁", 42)
+	// 余数一起清零：它会累积不足 1 点的衰减（这是修复「清洁永远不衰减」的方式），
+	// 带着上一个用例的残留会让 15 分钟的 tick 就扣掉 1 点。
+	f.set(t, "生活.清洁余数", 0)
 	f.tick(t, 15)
 	if got := f.number("角色状态.清洁"); got != 42 {
 		t.Fatalf("角色状态.清洁 = %d, want 42", got)
