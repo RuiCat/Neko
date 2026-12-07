@@ -29,7 +29,7 @@ func Run(args []string) error {
 	}
 	rest := fs.Args()
 	if len(rest) == 0 {
-		return fmt.Errorf("用法: data [-data-dir …] <audit|create|delete|validate|apply> [子参数]")
+		return fmt.Errorf("用法: data [-data-dir …] <audit|create|delete|validate|apply|sync> [子参数]")
 	}
 
 	runtime, err := bootstrap.New(bootstrap.Options{
@@ -52,6 +52,8 @@ func Run(args []string) error {
 		return runDelete(runtime, rest[1:])
 	case "apply":
 		return runApply(runtime, rest[1:])
+	case "sync":
+		return runSync(runtime, rest[1:])
 	}
 	return fmt.Errorf("未知动作 %q", rest[0])
 }

@@ -56,6 +56,7 @@ func (s *Server) addScriptTools(server *mcp.Server) {
 			"items":   s.registry.ListScripts(),
 		})
 	})
+	s.addScriptReloadTool(server)
 }
 
 type inventoryArgs struct{}

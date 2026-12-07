@@ -35,6 +35,7 @@
 |---|---|
 | [scripts-layers.md](scripts-layers.md) | 脚本层总览：内核 + 内容两层 |
 | [script-scope.md](script-scope.md) | 全局脚本与实体脚本的分层隔离：三道边界、目录、权限 |
+| [schema-sync-and-reload.md](schema-sync-and-reload.md) | 模板对齐（补字段）与脚本重载（不重启生效） |
 | [scripts-content.md](scripts-content.md) | `scripts/` 目录分层与内容层 |
 | [base-data-definition.md](base-data-definition.md) | 基础数据层定义（`@实例` 组合模型） |
 | [fallback-behavior.md](fallback-behavior.md) | 兜底行为：需求越线 → 请求大模型补全 |
