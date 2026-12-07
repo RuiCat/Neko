@@ -1,6 +1,6 @@
 // apply：把内容蓝图目录（默认 <repo>/private）下的 @实例 块物化成实体
 // （幂等，默认不覆盖已有实体）。
-package main
+package data
 
 import (
 	"flag"

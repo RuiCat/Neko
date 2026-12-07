@@ -1,5 +1,5 @@
 // audit：只读核对模板、实体与缺失字段矩阵；不写盘。
-package main
+package data
 
 import (
 	"fmt"

@@ -1,6 +1,6 @@
 // apply_test.go covers the content loader: instance name parsing, materializing
 // @实例 blocks, idempotent re-runs and the overwrite option.
-package main
+package data
 
 import (
 	"os"
@@ -39,7 +39,7 @@ func newApplyRuntime(t *testing.T) *bootstrap.Runtime {
 	t.Helper()
 	runtime, err := bootstrap.New(bootstrap.Options{
 		DataDir:    t.TempDir(),
-		ScriptsDir: filepath.Join("..", "..", "scripts"),
+		ScriptsDir: filepath.Join("..", "..", "..", "scripts"),
 	})
 	if err != nil {
 		t.Fatalf("bootstrap: %v", err)

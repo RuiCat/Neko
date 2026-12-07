@@ -1,5 +1,5 @@
 // delete：删除一个实体并落盘。
-package main
+package data
 
 import (
 	"flag"
