@@ -7,8 +7,8 @@ import (
 
 	"github.com/RuiCat/Neko/persona/blackboard"
 	"github.com/RuiCat/Neko/persona/compensation"
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/store/hardstate"
 	"github.com/RuiCat/Neko/store/journal"
 )
@@ -24,7 +24,7 @@ func TestRunTickWritesJournalRecord(t *testing.T) {
 	fixture.server.SetSessionID("session-42")
 	fixture.server.SetLearningLoop(
 		blackboard.New(),
-		compensation.NewAssembler(gate.NewRuleGate(), expert.NewDefaultSet(4)),
+		compensation.NewAssembler(gate.NewRuleGate(), memory.NewDefaultSet(4)),
 	)
 
 	result, err := fixture.server.RunTick("", TickOptions{SkipSaveWhenUnchanged: true})

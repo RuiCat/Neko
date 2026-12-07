@@ -10,7 +10,7 @@ import (
 
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
-	"github.com/RuiCat/Neko/persona/expert"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/pipeline/candidates"
 	"github.com/RuiCat/Neko/pipeline/repair"
 )
@@ -60,7 +60,7 @@ func Internal(format string, args ...any) *Error {
 type Deps struct {
 	Store         *entity.Store
 	Machine       *engine.StateMachine
-	Experts       *expert.Set
+	Experts       *memory.Set
 	DataDir       string
 	CandidatesTTL time.Duration
 }

@@ -2,7 +2,7 @@
 // restart does not throw away the learned working memory. The current shape is
 // v2 (one pool per entity); the retired v1 global pool is kept only for the
 // legacy SaveFile/LoadFile pair and is migrated by backup + empty start.
-package expert
+package memory
 
 import (
 	"encoding/json"

@@ -1,5 +1,5 @@
 // nightly_test.go pins the decay endpoint: factor validation and dropped
-// entries reported per expert.
+// entries reported per memory.
 package control
 
 import (
@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/memory"
 )
 
 func postNightly(t *testing.T, env *testEnv, body string) *httptest.ResponseRecorder {
@@ -24,8 +24,8 @@ func postNightly(t *testing.T, env *testEnv, body string) *httptest.ResponseReco
 
 func TestNightlyDecaysAndReports(t *testing.T) {
 	env := newTestEnv(t, Options{})
-	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{SnapshotID: "evt_1", Content: "旧事", Weight: 0.06})
-	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, expert.Entry{SnapshotID: "evt_2", Content: "新事", Weight: 0.8})
+	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{SnapshotID: "evt_1", Content: "旧事", Weight: 0.06})
+	env.runtime.Experts.Remember("猫猫", gate.EXPERT_EVENT, memory.Entry{SnapshotID: "evt_2", Content: "新事", Weight: 0.8})
 	recorder := postNightly(t, env, `{"factor":0.5}`)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("状态码 %d：%s", recorder.Code, recorder.Body.String())

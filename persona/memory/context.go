@@ -1,5 +1,5 @@
-// context.go is the bounded, decaying private context every expert owns.
-package expert
+// context.go is the bounded, decaying working memory one memory category owns.
+package memory
 
 import "sync"
 
@@ -9,7 +9,7 @@ const DEFAULT_CONTEXT_CAPACITY = 8
 // MIN_WEIGHT drops entries that decayed below usefulness.
 const MIN_WEIGHT = 0.05
 
-// Context is one expert's isolated working memory. Oldest entries are evicted
+// Context is one category's isolated working memory. Oldest entries are evicted
 // first, so a context can never grow into a second vector store.
 type Context struct {
 	mu       sync.Mutex

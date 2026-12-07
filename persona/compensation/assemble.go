@@ -8,8 +8,8 @@ import (
 	"fmt"
 
 	"github.com/RuiCat/Neko/persona/blackboard"
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/store/journal"
 )
 
@@ -22,12 +22,12 @@ const MAX_MEMORY_FRAGMENTS = 8
 // Assembler turns a board plus gate output into a validated package.
 type Assembler struct {
 	Gate         gate.Gate
-	Experts      *expert.Set
+	Experts      *memory.Set
 	MaxFragments int
 }
 
 // NewAssembler wires a gate and the per-entity expert pools.
-func NewAssembler(g gate.Gate, experts *expert.Set) *Assembler {
+func NewAssembler(g gate.Gate, experts *memory.Set) *Assembler {
 	return &Assembler{Gate: g, Experts: experts}
 }
 
@@ -75,7 +75,7 @@ func (a *Assembler) AssembleWithActive(ctx context.Context, in Input) (journal.C
 	if err != nil {
 		return journal.Compensation{}, nil, fmt.Errorf("compensation: 门控失败: %w", err)
 	}
-	fragments, err := a.Experts.Compensate(ctx, in.Entity, active, expert.Input{
+	fragments, err := a.Experts.Compensate(ctx, in.Entity, active, memory.Input{
 		UserInput: in.UserInput,
 		SessionID: in.SessionID,
 		Board:     in.Board,
@@ -128,9 +128,9 @@ func copyState(state map[string]any) map[string]any {
 // dedupeFragments keeps one fragment per (source, type, content) and keeps the
 // highest weight. Experts have separate contexts, so the same turn can be
 // recalled by several active experts; the package must not repeat it.
-func dedupeFragments(fragments []expert.Fragment) []expert.Fragment {
+func dedupeFragments(fragments []memory.Fragment) []memory.Fragment {
 	seen := make(map[string]int, len(fragments))
-	unique := make([]expert.Fragment, 0, len(fragments))
+	unique := make([]memory.Fragment, 0, len(fragments))
 	for _, fragment := range fragments {
 		key := fragment.SourceSnapshotID + "\x00" + fragment.Type + "\x00" + fragment.Content
 		if index, ok := seen[key]; ok {

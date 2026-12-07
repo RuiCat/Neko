@@ -358,7 +358,7 @@ CREATE TABLE file_revision (
 |---|---|---|
 | **业务文件** | `registry`（脚本源 11 处）、`flow`（9）、`repair`（6）、`triage`（2） | 改走 `vfs.FS` |
 | **状态持久化** | `entity`（4）、`journal`（2）、`sessionboard`（1）、`observation`（1）、`candidates`（1）、`referenceset`（1）、`annotations`（1） | 改成 DB 表，不再有文件 |
-| **资源/产物** | `emote`（7）、`learn`（2）、`nightly`（1）、`expert`（1） | 留 FS + DB 元信息（`AssetFS`） |
+| **资源/产物** | `emote`（7）、`learn`（2）、`nightly`（1）、`memory`（1） | 留 FS + DB 元信息（`AssetFS`） |
 
 `neko` 库内只剩第一类与第二类，**没有第三类**——资源类全部由主程序装配。
 
@@ -469,7 +469,7 @@ Neko/
 | `neko/` | 201 | 31214 | 领域层：`lang` `compile` `entity` `engine` `function` |
 | | | | `events` `observation` `diagnostics` `script` `flow` |
 | `store/` | 27 | 3785 | 持久化：`hardstate` `journal` `sessionboard` |
-| `persona/` | 26 | 3882 | 人格补偿：`gate` `expert` `learn` `blackboard` `compensation` |
+| `persona/` | 26 | 3882 | 人格补偿与记忆：`gate` `memory` `learn` `blackboard` `compensation` |
 | `pipeline/` | 23 | 2462 | 离线：`nightly` `triage` `repair` `regression` |
 | | | | `replay` `metrics` `annotations` `referenceset` `candidates` |
 | `runtime/` | 150 | 20926 | 装配与服务：`bootstrap` `mcpserver` `control` |

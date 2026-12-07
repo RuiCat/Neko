@@ -16,7 +16,7 @@ go.work
 ├── config/     域词汇配置（所有模块的种子）
 ├── neko/       领域层：.neko 语言、实体、引擎、脚本、flow
 ├── store/      持久化：hardstate / journal / sessionboard
-├── persona/    人格补偿：gate / expert / learn / blackboard / compensation
+├── persona/    人格补偿与记忆：gate / memory / learn / blackboard / compensation
 ├── pipeline/   离线流水线：nightly / triage / repair / regression / replay
 ├── runtime/    装配与服务：bootstrap / mcpserver / control / monitor / driver
 ├── cmd/        10 个二进制入口

@@ -1,5 +1,5 @@
 // set_test.go pins the per-entity isolation and the own-session recall filter.
-package expert
+package memory
 
 import (
 	"context"

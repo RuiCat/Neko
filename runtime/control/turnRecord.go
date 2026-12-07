@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/store/journal"
 )
 
@@ -70,7 +70,7 @@ func (s *Server) rememberTurn(turnID, entityID, sessionID, userInput, answer str
 	if userInput != "" {
 		content = "用户: " + truncateRunes(userInput, 120) + " | " + content
 	}
-	entry := expert.Entry{
+	entry := memory.Entry{
 		SnapshotID: turnID,
 		SessionID:  sessionID,
 		Content:    content,

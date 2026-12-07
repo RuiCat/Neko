@@ -2,7 +2,7 @@
 // registry, so one NPC never recalls another NPC's private memory. All sessions
 // of the same entity share one pool by design (the main session must see what a
 // sub-session left behind).
-package expert
+package memory
 
 import (
 	"context"

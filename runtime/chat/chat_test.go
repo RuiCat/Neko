@@ -13,8 +13,8 @@ import (
 	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/persona/blackboard"
 	"github.com/RuiCat/Neko/persona/compensation"
-	"github.com/RuiCat/Neko/persona/expert"
 	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/runtime/llm"
 	"github.com/RuiCat/Neko/store/hardstate"
 	"github.com/RuiCat/Neko/store/journal"
@@ -59,7 +59,7 @@ func newChatFixture(t *testing.T, status int, answer string) *chatFixture {
 	chat, err := New(Options{
 		Store: store, Schema: hardstate.DefaultSchema(), Sequence: hardstate.NewSequence(),
 		Board:     blackboard.New(),
-		Assembler: compensation.NewAssembler(gate.NewRuleGate(), expert.NewDefaultSet(4)),
+		Assembler: compensation.NewAssembler(gate.NewRuleGate(), memory.NewDefaultSet(4)),
 		Journal:   writer, Provider: provider, SessionID: "test-session", MaxRecent: 2,
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func TestDryRunSkipsProvider(t *testing.T) {
 	fixture, err := New(Options{
 		Store: store, Schema: hardstate.DefaultSchema(), Sequence: hardstate.NewSequence(),
 		Board:     blackboard.New(),
-		Assembler: compensation.NewAssembler(gate.NewRuleGate(), expert.NewDefaultSet(4)),
+		Assembler: compensation.NewAssembler(gate.NewRuleGate(), memory.NewDefaultSet(4)),
 		Journal:   writer, DryRun: true,
 	})
 	if err != nil {

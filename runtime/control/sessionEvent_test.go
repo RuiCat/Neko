@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/RuiCat/Neko/neko/lang"
-	"github.com/RuiCat/Neko/persona/expert"
+	"github.com/RuiCat/Neko/persona/memory"
 	"github.com/RuiCat/Neko/store/journal"
 )
 
@@ -394,8 +394,8 @@ func TestSessionEventExplicitEntityDrivesTurnRecord(t *testing.T) {
 		t.Fatalf("缺少 DSH 轮记录（全部 %d 条）", len(records))
 	}
 	// 记忆按实体隔离：本轮只进 梦梦 的池，且条目带上来源会话 id。
-	set := expert.NewDefaultSet(expert.DEFAULT_CONTEXT_CAPACITY)
-	if err := expert.LoadSetFile(filepath.Join(runtime.DataDir, "experts.json"), set); err != nil {
+	set := memory.NewDefaultSet(memory.DEFAULT_CONTEXT_CAPACITY)
+	if err := memory.LoadSetFile(filepath.Join(runtime.DataDir, "experts.json"), set); err != nil {
 		t.Fatalf("加载专家池: %v", err)
 	}
 	for entity, perExpert := range set.Snapshot() {
