@@ -33,6 +33,8 @@ type ServeOptions struct {
 	Addr       string
 	// WSPath 是 WebSocket 推送端点路径（默认 /ws）。空表示不启用。
 	WSPath string
+	// Emotes 为 true 时注册表情工具（需要 embedding 后端）。
+	Emotes bool
 	// Stateful 为 true 时保留会话（默认 false = stateless）。
 	Stateful bool
 	// CertFile / KeyFile 非空时自己跑 TLS（HTTPS + WSS）。
@@ -55,6 +57,7 @@ func Serve(options ServeOptions) error {
 		ScriptsDir: options.ScriptsDir, ConfigPath: options.ConfigPath,
 		Journal: options.Journal, NightlyAt: options.NightlyAt,
 		NightlyFactor: options.NightlyFactor, EmoteDir: options.EmoteDir,
+		EmotesEnabled: options.Emotes,
 	})
 	if err != nil {
 		return err
@@ -135,6 +138,7 @@ func RunServe(args []string) error {
 	nightlyAt := fs.String("nightly-at", "", "夜间衰减时间 HH:MM（空 = 关闭）")
 	nightlyFactor := fs.Float64("nightly-factor", 0.5, "夜间衰减系数（0<factor<1）")
 	wsPath := fs.String("ws-path", "/ws", "WebSocket 推送端点路径（空 = 不启用）")
+	emotes := fs.Bool("emotes", false, "注册表情工具（需要 embedding 后端；没有它 emote_find 会一直失败）")
 	stateful := fs.Bool("stateful", false, "保留 MCP 会话（默认 stateless：服务重启后客户端不必重新初始化）")
 	certFile := fs.String("cert", "", "TLS 证书链（PEM）；与 -key 一起给出才启用 HTTPS")
 	keyFile := fs.String("key", "", "TLS 私钥（PEM）；与 -cert 一起给出才启用 HTTPS")
@@ -151,6 +155,7 @@ func RunServe(args []string) error {
 		Addr: *addr, NightlyAt: *nightlyAt, NightlyFactor: *nightlyFactor,
 		Journal: *journal, WSPath: *wsPath,
 		CertFile: *certFile, KeyFile: *keyFile, Stateful: *stateful,
+		Emotes: *emotes,
 	})
 }
 

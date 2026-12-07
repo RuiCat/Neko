@@ -163,3 +163,66 @@ fs_list shared:/       能看到 emotes/ 与 docs/
 fs_write shared:/docs/readme.md  可写
 fs_write 笔记/private.md         走 self:/
 ```
+
+## embedding 独立包 + 自动关闭
+
+### 为什么独立
+
+表情检索与以后的记忆索引都要把文本变向量，两处不该各写一套 HTTP 客户端。
+
+```
+embedding/
+├── config.go   连接参数（base_url / api_key / model / dim / timeout / batch）
+├── client.go   OpenAI 兼容 /v1/embeddings 客户端
+└── errors.go   失败分类 + 「该不该关闭」
+```
+
+**协议选 OpenAI 兼容而不是 Ollama 私有**：`/v1/embeddings` 已成事实标准，
+OpenAI、Ollama、vLLM、LM Studio、自建网关都认。绑死某一家等于换后端就要改代码。
+
+配置留空即未配置（判据是 **model**，不是 base_url——地址有默认值，模型没有）。
+
+### 自动关闭
+
+不是所有失败都该关。判据是「重试会不会有不同结果」：
+
+| 类别 | 状态码 | 关闭 | 理由 |
+|---|---|---|---|
+| transient | 超时 / 连接失败 / 5xx | ✗ | 一时过载，重试就好 |
+| auth | 401 / 403 | ✓ | key 无效，重试一万次也一样 |
+| quota | 402 / 429 | ✓ | 欠费/额度耗尽 |
+| bad_request | 400 / 422 | ✗ | 可能只是这一条太长 |
+| config | 维度不符 | ✓ | 配错模型，继续用会写坏索引 |
+
+关闭之后 `EmbedBatch` 直接返回 `ErrDisabled` + 原因，**不再发 HTTP 请求**——
+欠费的 key 每个 tick 试一次没有意义。
+
+`Reset()` 可手动恢复（改配置或充钱之后）。
+
+### 失败原因怎么到模型手里
+
+三层透明：
+
+```
+embedding.Failure{Kind, Status, Message}   ← 服务端原文 + 分类
+        ↓
+emote.EmbeddingStatus()                    ← 转成人话
+        ↓
+emote_find 的 fail(...)                     ← 直接进工具结果
+```
+
+实测的模型看到的东西：
+
+```
+表情检索不可用: embedding 已自动关闭（quota）：insufficient_quota。
+这不是用法问题，不要重试；需要修复 embedding 配置或额度后重启服务。
+```
+
+**「这不是用法问题，不要重试」这句是给模型看的**——不写的话它会换着参数
+反复试，把一次额度耗尽放大成几十次无谓调用。
+
+### 工具级失败一律回给模型
+
+所有工具失败都走 `fail(...)`，它设 `IsError=true` 并附明确原因。
+早期版本只返回带 ❌ 的文本、不设 `IsError`，客户端分不清「失败」和
+「正常返回了一句话」——模型会把 ❌ 那句当结论继续往下走。

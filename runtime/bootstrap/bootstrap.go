@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/embedding"
 	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/neko/diagnostics"
 	"github.com/RuiCat/Neko/neko/engine"
@@ -71,6 +72,9 @@ type Options struct {
 	// img/). Empty resolves through $ASTRBOX_EMOTE_DIR, then config.json's
 	// emote_dir, then the emote package's legacy default (see resolveEmoteDir).
 	EmoteDir string
+	// EmotesEnabled 控制是否注册表情工具。需要 embedding 后端（Ollama）；
+	// 没有它时 emote_find 每次调用都会失败，所以默认关闭。
+	EmotesEnabled bool
 }
 
 // Runtime is the assembled engine shared by astrbox-mcp and dsh-mcp. It owns
@@ -80,6 +84,10 @@ type Runtime struct {
 	Store  entity.Store
 	// EmoteSubdir 是表情库在共享文件夹下的子目录（默认 emotes）。
 	EmoteSubdir string
+	// EmotesEnabled 控制是否注册表情工具（需要 embedding 后端）。
+	EmotesEnabled bool
+	// Embedding 是 embedding 客户端；配置里没写 model 时为 nil。
+	Embedding *embedding.Client
 	// Keys 是凭据表（只有 sqlite 后端有）；nil 表示退回配置文件模式。
 	Keys *sqlite.Store
 	// Router owns the 全局库 ⊕ 实体库 split. nil when the backend keeps one
@@ -127,6 +135,24 @@ func New(options Options) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("配置加载失败: %v", err)
 	}
+	// embedding 客户端：配置里没写 model 就不建，依赖它的功能关掉。
+	embeddingClient, embedErr := embedding.New(embedding.Config{
+		BaseURL:     domainConfig.Embedding.BaseURL,
+		APIKey:      domainConfig.Embedding.APIKey,
+		Model:       domainConfig.Embedding.Model,
+		Dim:         domainConfig.Embedding.Dim,
+		TimeoutSecs: domainConfig.Embedding.TimeoutSecs,
+		Batch:       domainConfig.Embedding.Batch,
+	})
+	if embedErr != nil && !errors.Is(embedErr, embedding.ErrNotConfigured) {
+		log.Printf("astrbox: embedding 配置有问题: %v", embedErr)
+		embeddingClient = nil
+	}
+	if embeddingClient != nil {
+		log.Printf("astrbox: embedding 已启用 model=%s dim=%d base=%s",
+			embeddingClient.Model(), embeddingClient.Dim(), domainConfig.Embedding.BaseURL)
+	}
+
 	if err := config.Set(domainConfig); err != nil {
 		return nil, fmt.Errorf("配置无效: %v", err)
 	}
@@ -266,9 +292,12 @@ func New(options Options) (*Runtime, error) {
 	assembler := compensation.NewAssembler(gateImpl, experts)
 
 	runtime := &Runtime{
-		Config:          domainConfig,
-		Store:           store,
-		Keys:            apiKeys,
+		Config: domainConfig,
+		Store:  store,
+		Keys:   apiKeys,
+		// 表情工具需要 embedding 后端；由调用方显式打开。
+		EmotesEnabled:   options.EmotesEnabled,
+		Embedding:       embeddingClient,
 		Router:          domainRouter,
 		Machine:         machine,
 		Funcs:           funcs,
@@ -341,6 +370,16 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	})
 	// 表情库在共享文件夹下的子目录；配置里能改名（多套表情库时用）。
 	server.SetEmoteSubdir(r.EmoteSubdir)
+	server.SetEmotesEnabled(r.EmotesEnabled && r.Embedding != nil)
+
+	// 表情检索用注入的 embedding 客户端；没配置时不建，emote_find 会明确报错。
+	if r.Embedding != nil {
+		server.SetEmoteClient(emote.NewClient(emote.Config{
+			Dir:         r.EmoteDir,
+			Model:       r.Embedding.Model(),
+			EmbedClient: r.Embedding,
+		}))
+	}
 	// 凭据表：只有 sqlite 后端有；JSON 后端为 nil，管理工具会明确报错。
 	server.SetKeys(r.Keys)
 	server.SetEventBridge(r.Events.Bridge())

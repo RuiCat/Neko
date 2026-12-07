@@ -36,5 +36,13 @@
   "world_month_path": "环境.当前月份",
   "world_phase_path": "状态.阶段",
   "world_step_path": "状态.每tick分钟",
-  "elapsed_minute_path": "代谢.流逝分钟"
+  "elapsed_minute_path": "代谢.流逝分钟",
+  "embedding": {
+    "base_url": "",
+    "api_key": "",
+    "model": "",
+    "dim": 0,
+    "timeout_secs": 0,
+    "batch": 0
+  }
 }

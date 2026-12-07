@@ -29,6 +29,12 @@ func (s *Server) emotesOf() (*workspace.EmoteLibrary, error) {
 // SetEmoteSubdir 设置表情库在共享文件夹下的子目录（默认 emotes）。
 func (s *Server) SetEmoteSubdir(dir string) { s.emoteSubdir = dir }
 
+// SetEmotesEnabled 打开/关闭表情工具。
+//
+// 关闭时 emote_find 与 emote_* 都不注册——它们都依赖 embedding 后端，
+// 没有它注册出来只会让调用方反复失败。
+func (s *Server) SetEmotesEnabled(enabled bool) { s.emotesEnabled = enabled }
+
 // addEmoteAdminTools 注册表情管理工具。
 func (s *Server) addEmoteAdminTools(server *sdk.Server) {
 	s.addEmoteList(server)

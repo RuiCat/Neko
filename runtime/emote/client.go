@@ -6,6 +6,7 @@ package emote
 import (
 	"context"
 	"fmt"
+	"github.com/RuiCat/Neko/embedding"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,23 @@ func (c *Client) Dir() string {
 	return c.cfg.Dir
 }
 
+// EmbeddingStatus 报告 embedding 客户端的状态，供工具把「服务不可用」
+// 和「用法不对」区分开——前者不该重试，后者改参数就好。
+//
+// 返回 nil 表示可用；否则返回的原因可以直接转述给调用方。
+func (c *Client) EmbeddingStatus() error {
+	embedder := c.embedderOf()
+	if embedder == nil {
+		return fmt.Errorf("embedding 未配置（config 里没写 embedding.model）")
+	}
+	if reporter, ok := embedder.(interface{ Disabled() *embedding.Failure }); ok {
+		if failure := reporter.Disabled(); failure != nil {
+			return fmt.Errorf("embedding 已自动关闭（%s）：%s", failure.Kind, failure.Message)
+		}
+	}
+	return nil
+}
+
 // SetEmbedder injects an embedder (tests and custom backends).
 func (c *Client) SetEmbedder(embedder Embedder) {
 	c.embedder = embedder
@@ -43,7 +61,19 @@ func (c *Client) embedderOf() Embedder {
 	if c.embedder != nil {
 		return c.embedder
 	}
-	return NewOllamaEmbedder(c.cfg.EmbedURL, c.cfg.Model, c.cfg.Timeout)
+	if c.cfg.EmbedClient != nil {
+		return c.cfg.EmbedClient
+	}
+	// 兜底：没注入时按旧字段建一个 OpenAI 兼容客户端。
+	// 这条路径只为兼容老配置，新装配一律走 embedding 包。
+	fallback, err := embedding.New(embedding.Config{
+		BaseURL: c.cfg.EmbedURL,
+		Model:   c.cfg.Model,
+	})
+	if err != nil {
+		return nil
+	}
+	return fallback
 }
 
 // DataSet returns the loaded data, reloading when the files changed on disk.
