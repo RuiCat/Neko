@@ -24,6 +24,13 @@ func (s *Server) SetRouter(r *router.Router) { s.router = r }
 //	有绑定实体 → Router.View(entity)：自己的库优先，回落全局库
 //	无绑定     → 并集视图，与历史单机行为一致
 func (s *Server) resolveStore(ctx context.Context) entity.Store {
+	// 业务代码通过 ScopeMiddleware 注入的作用域优先：那是装配时定好的，
+	// 工具不该再自己推断一遍。
+	if scope, ok := nekomcp.ScopeFrom(ctx); ok {
+		if store, isStore := scope.(entity.Store); isStore && store != nil {
+			return store
+		}
+	}
 	principal, ok := nekomcp.PrincipalFrom(ctx)
 	if !ok || !principal.HasEntity() || s.router == nil {
 		return s.store
@@ -71,6 +78,32 @@ func (s *Server) checkEntityAccess(ctx context.Context, entityID string) error {
 		// 任何库都没有：交给业务层报 not-exist。
 		// 在这里报「无权访问」会把「拼错了名字」误导成「被拒绝」。
 		return nil
+	}
+}
+
+// Use chains middleware onto this server's registry. 认证、作用域注入这类
+// 横切逻辑由装配方注册，Server 只负责把它们带上。
+func (s *Server) Use(middleware ...nekomcp.Middleware) {
+	s.middleware = append(s.middleware, middleware...)
+}
+
+// ScopeMiddleware turns a Principal into the storage this call may use and puts
+// it in the context.
+//
+// 它接在 AuthMiddleware 之后：认证先给出 Principal，这一步再把「绑定实体 →
+// 自己的库 ⊕ 全局库」翻译出来。工具拿到的库因此是装配时定死的，
+// 不是每次调用现算的。
+func ScopeMiddleware(pick func(nekomcp.Principal) entity.Store) nekomcp.Middleware {
+	return func(next nekomcp.MethodHandler) nekomcp.MethodHandler {
+		return func(ctx context.Context, method string, req nekomcp.Request) (nekomcp.Result, error) {
+			if pick != nil {
+				principal, _ := nekomcp.PrincipalFrom(ctx)
+				if store := pick(principal); store != nil {
+					ctx = nekomcp.WithScope(ctx, store)
+				}
+			}
+			return next(ctx, method, req)
+		}
 	}
 }
 

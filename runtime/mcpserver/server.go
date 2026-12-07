@@ -89,6 +89,9 @@ type Server struct {
 	// resolver turns request headers into a Principal. nil means "no auth":
 	// every connection sees the union view (stdio, single-user deployments).
 	resolver nekomcp.Resolver
+	// middleware is registered by the assembly layer (auth, scope, audit...).
+	// Applied in registration order when the SDK server is built.
+	middleware []nekomcp.Middleware
 }
 
 // New builds an MCP server over an initialized store, engine and registry.
@@ -200,10 +203,10 @@ func (s *Server) MCPServer() *mcp.Server {
 		// 落到运行期说明代码被改坏了，直接 panic 比返回半残的 server 好。
 		panic("mcpserver: " + err.Error())
 	}
-	// 认证中间件：把请求头解析成 Principal 放进 ctx，工具据此取自己的库。
-	// 没装 resolver 时不加中间件，行为与历史一致。
-	if s.resolver != nil {
-		server.AddReceivingMiddleware(nekomcp.AuthMiddleware(s.resolver))
+	// 装配方注册的中间件按顺序套上：认证 → 作用域 → 工具。
+	// 没注册时什么都不加，行为与历史一致。
+	if len(s.middleware) > 0 {
+		server.AddReceivingMiddleware(s.middleware...)
 	}
 	return server
 }

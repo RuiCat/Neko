@@ -113,3 +113,30 @@ func HeaderPrincipal(_ context.Context, header http.Header) (Principal, error) {
 		Entity: strings.TrimSpace(header.Get(HeaderEntity)),
 	}, nil
 }
+
+// scopeKey is the context key for the injected scope value.
+type scopeKey struct{}
+
+// WithScope stores an arbitrary scope value in the context. 框架不解释它——
+// 业务代码在组合调用流程时用它挂「这次调用能看哪个库」这类东西。
+func WithScope(ctx context.Context, scope any) context.Context {
+	return context.WithValue(ctx, scopeKey{}, scope)
+}
+
+// ScopeFrom reads the value installed by WithScope.
+func ScopeFrom(ctx context.Context) (any, bool) {
+	value, ok := ctx.Value(scopeKey{}).(any)
+	return value, ok
+}
+
+// 框架把中间件相关的 SDK 类型在这里转出，业务代码写中间件时不用再 import SDK。
+type (
+	// Middleware wraps a method handler.
+	Middleware = sdk.Middleware
+	// MethodHandler is the inner handler a middleware wraps.
+	MethodHandler = sdk.MethodHandler
+	// Request is what a middleware receives.
+	Request = sdk.Request
+	// Result is what a middleware returns.
+	Result = sdk.Result
+)
