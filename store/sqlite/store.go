@@ -426,3 +426,10 @@ func (s *Store) QueryByKey(key, value string) []*entity.Entity {
 
 var _ entity.Store = (*Store)(nil)
 var _ = errors.Is
+
+// 编译期确认：sqlite.Store 满足注册表要求的组合接口。
+var _ interface {
+	entity.Store
+	entity.TemplatePersister
+	entity.TemplateLister
+} = (*Store)(nil)

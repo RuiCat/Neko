@@ -806,3 +806,73 @@ field_domain 目录登记 + CREATE TABLE IF NOT EXISTS
 
 写入路径仍保留「未知域就地登记」的兜底：某个字段没被任何模板声明却写进来了
 （内容层直接塞数据），也要能落库，而不是报错丢数据。
+
+## 14. 已实施：全局库 ⊕ 实体库 + 后端可切换
+
+### 14.1 两个库，一个视图
+
+`store/router` 实现规划里的 §6.2 三条规则：
+
+```
+View(entity) = 实体库 ⊕ 全局库
+```
+
+| 规则 | 实现 |
+|---|---|
+| 读 | 实体库优先，读不到回落全局库 |
+| 写 | 只动自己的库；全局库里的场景/世界由引擎写（在场同步） |
+| 跨实体 | 另一个角色自己的实体不可见（`ErrCrossEntityRead`）；全局库的东西照常可见 |
+
+引擎与脚本仍然只看到一个 `entity.Store`——路由全在 `view` 里面。这是让
+「两个库」不污染业务代码的关键：`engine.Tick` 完全不知道自己在跨两个库读写。
+
+8 个用例固定了这些规则，其中一个专门验证「改场景的在场写的是全局库本身，
+不会在世界库凭空造角色」。
+
+### 14.2 后端可切换
+
+`bootstrap.Options.StoreKind`：`""`/`json` 用历史 JSON 实现，`sqlite` 用数据库。
+切换发生在 `openStore` 一处，因为两种后端实现同一个接口。
+
+CLI：`astrbox-mcp --store=sqlite`。
+
+未知后端名报错而不是悄悄退回 JSON——静默降级会让人以为在用数据库、
+实际上数据还在文件里。
+
+### 14.3 二进制实测
+
+```
+./bin/astrbox-mcp --store=sqlite --data-dir /tmp/sqlrun --scripts-dir scripts
+```
+
+```
+注册表为空，已从 scripts/ 引导 125 个脚本 (failed=0)
+实体 0, 模板 78, 规则 207, 脚本 125
+兜底房子 "房子"（房间 4 间，默认 "客厅"）
+
+/tmp/sqlrun/world.db        954 KB
+/tmp/sqlrun/world.files/    侧车目录
+```
+
+库内：
+
+```
+表 64 张（58 张域子表 + entity/entity_key/template/meta/field_domain 等）
+实体数 5（兜底房子的房子 + 4 间房）
+域目录：('', field_root) ('九型', field_九型) ('事件', field_事件) ...
+```
+
+125 个真实脚本一条不落地进了数据库。域子表全部来自脚本推导，代码里零业务域名。
+
+### 14.4 还没做的
+
+`router` 目前只在测试里用，`bootstrap` 仍给引擎传**单个** store。
+要把每实体一库真正接上，需要：
+
+1. `bootstrap` 建一个 `Router`，把全局实体（场景/世界/物品）放全局库，
+   角色放各自的库；
+2. 引擎取 `Router.View(entityID)` 而不是单个 store —— 这一步会让
+   `engine.New(store)` 的签名变成 `engine.New(resolver)`，是阶段 6 的活。
+
+也就是说：**结构已就位，装配还没切**。现在 `--store=sqlite` 是「单库 SQLite」，
+不是「每实体一库」。

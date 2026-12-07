@@ -37,7 +37,15 @@ import (
 // flag defaults: the current directory for config, data and scripts.
 type Options struct {
 	// DataDir holds entities.json, templates/, archives/ and logs/.
+	// StoreKind=sqlite 时它是数据库文件所在目录。
 	DataDir string
+	// StoreKind selects the storage backend: "" or "json" keeps the historical
+	// JSON files, "sqlite" uses one database file. 切换是配置项而不是重写：
+	// 两种后端实现同一个 entity.Store 接口。
+	StoreKind string
+	// WorldDB is the global library's database file (StoreKind=sqlite only).
+	// Empty means <DataDir>/world.db.
+	WorldDB string
 	// ScriptsDir holds scripts.json, *.neko and rules.json.
 	ScriptsDir string
 	// ConfigPath is the domain config JSON; a missing file means defaults.
@@ -111,12 +119,9 @@ func New(options Options) (*Runtime, error) {
 		return nil, fmt.Errorf("配置无效: %v", err)
 	}
 
-	store := entity.NewStore(options.DataDir)
-	if err := store.Load(); err != nil {
-		return nil, fmt.Errorf("加载数据目录失败: %v", err)
-	}
-	if err := store.MigrateUserEntities(); err != nil {
-		log.Printf("astrbox: 拆分用户实体失败: %v", err)
+	store, err := openStore(options)
+	if err != nil {
+		return nil, err
 	}
 	machine := engine.New(store)
 	machine.SetDecisionLog(store.FileSystem(), "llm_decisions.json")
