@@ -1,7 +1,8 @@
-# DSH 上下文驱动（contexts）
+# 上下文驱动（contexts）
 
-Neko 作为调用层、DSH 作为 AI 通信层：本页说明 Neko 如何按事件打开/驱动 DSH 角色会话，
-以及控制面与 CLI 的用法。实现范围是规划 P1（`runs/dsh-neko-contexts/00-plan.md`）。
+> **状态说明（2026-12-07）**：DSH 侧已整体移除（`plugins/`、`cmd/dsh-mcp`、`runtime/monitor`）。
+> `runtime/driver` 仍然存在，由 `bin/neko-context` 独立使用；本文描述的**配置格式与 CLI 用法**
+> 依然有效，但凡提到「DSH 会话」「dsh-astrbox 插件」的部分都已是历史。
 
 ## 数据流
 

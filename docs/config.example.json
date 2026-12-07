@@ -2,41 +2,39 @@
   "state_group": "状态",
   "state_definition_field": "状态定义",
   "default_state_subgroup": "身体",
-  "global_entities": [
-    "场景",
-    "世界",
-    "时间",
-    "天气",
-    "全局"
-  ],
+
+  "global_entities": ["场景", "世界", "时间", "天气", "全局"],
   "default_scene": "场景",
+  "current_scene_path": "位置.场景",
   "scene_event_field": "事件",
+  "scene_event_limit": 0,
+  "scene_occupancy_field": "",
   "classification_field": "分类",
-  "emote_dir": "",
-  "subscriptionEnabled": true,
-  "subscriptionMainIntervalMs": 600000,
-  "subscriptionMaxChars": 2000,
-  "effect_map": {
-    "示例词": "身体.体力"
-  },
-  "assign_map": {
-    "示例词": "状态.身体"
-  },
-  "bare_field_map": {
-    "示例裸字段": "身体.体力"
-  },
-  "hard_state_paths": [
-    "身体.体力",
-    "位置.场景"
-  ],
+
+  "effect_map": { "示例词": "身体.体力" },
+  "assign_map": { "示例词": "状态.身体" },
+  "bare_field_map": { "示例裸字段": "身体.体力" },
+  "hard_state_paths": ["身体.体力", "位置.场景"],
+
   "default_entity": "",
-  "persona": "",
   "world_entity": "世界",
   "world_time_path": "环境.当前时间",
   "world_month_path": "环境.当前月份",
   "world_phase_path": "状态.阶段",
   "world_step_path": "状态.每tick分钟",
   "elapsed_minute_path": "代谢.流逝分钟",
+
+  "fallback_house": "房子",
+  "fallback_room": "客厅",
+  "fallback_rooms": [
+    { "name": "客厅", "points": ["沙发", "茶几"] },
+    { "name": "卧室", "points": ["床"] }
+  ],
+  "role_kernel_template": "",
+  "persona": "",
+
+  "emote_dir": "",
+
   "embedding": {
     "base_url": "",
     "api_key": "",

@@ -106,7 +106,7 @@
 2. `peSelfName`（8591）：`人设.自称` 非空且与顶层 `自称` 不同 → 写顶层 `自称`。
 3. `peOwnerName`（8592）：`人设.对主人称呼` 同理。
 
-**与 DSH 桥接的接口**：`plugins/dsh-astrbox/lib/astrboxService.mjs` 的 `PERSONA_PATHS` 固定读取
+**与外部驱动的接口**（原 `plugins/dsh-astrbox/lib/astrboxService.mjs` 已随 DSH 移除）：`PERSONA_PATHS` 曾固定读取
 顶层 `种族/体型/毛色/自称/对主人称呼/人格.MBTI/人格.气质类型`。本层只**单向**把
 `人设.自称/人设.对主人称呼` 同步到顶层，不反向写 `人设.*`；空值不覆盖旧数据。
 
