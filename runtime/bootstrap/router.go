@@ -236,10 +236,11 @@ func headerResolver() nekomcp.Resolver {
 				out.Peer = rule.Entity
 			}
 			// 连接头指定的实体优先，其次才是这把 key 的默认实体。
+			// 两处都要过别名：配置里写 "maomao"，客户端也发 "maomao"。
 			if principal.Entity != "" {
-				out.Entity = principal.Entity
+				out.Entity = cfg.ResolveEntity(principal.Entity)
 			} else {
-				out.Entity = rule.Entity
+				out.Entity = cfg.ResolveEntity(rule.Entity)
 			}
 			return out, nil
 		}
@@ -253,6 +254,7 @@ func headerResolver() nekomcp.Resolver {
 			if provided != token {
 				return nekomcp.Principal{}, fmt.Errorf("key 不匹配")
 			}
+			principal.Entity = cfg.ResolveEntity(principal.Entity)
 			// 别把明钥留在 Principal 里。
 			principal.Peer = principal.Entity
 			if principal.Peer == "" {

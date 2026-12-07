@@ -1320,3 +1320,60 @@ tick4  饱食=9   饥饿=91  疲劳=17  时段=清晨  命中=洗漱  请求=饿
 ```
 
 代谢、日程、兜底请求三条链在真实进程 + 真实网络路径上全部成立。
+
+## 19. 修复：中文实体 id 进不了 HTTP 头
+
+### 19.1 症状
+
+Android 客户端（Ktor + OkHttp）在**构造请求时**就抛异常：
+
+```
+java.lang.IllegalArgumentException: Unexpected char 0x89d2 at 0 in X-Neko-Entity value: 角色:猫猫
+```
+
+`0x89d2` 是「角」。HTTP 头的 field-value 按 RFC 7230 只能是 ASCII，
+OkHttp 严格执行这一点。请求根本没发出去——所以服务端一行日志都没有。
+
+**我之前的测试为什么没发现**：用 curl 测的，而 Go 的 http 服务端对头值很宽松，
+非 ASCII 照收不误。这也说明「用一个宽松的客户端测」会漏掉客户端侧的兼容问题。
+
+### 19.2 根因
+
+设计上把实体 id 直接当头的值用，而实体 id 是中文（`角色:猫猫`、`世界`、`客厅`）。
+中文进不了头，这不是实现 bug，是接口设计没考虑传输层的字符集限制。
+
+### 19.3 三层兼容（客户端不用改代码）
+
+| 方式 | 写法 | 说明 |
+|---|---|---|
+| **ASCII 别名** | `X-Neko-Entity: maomao` | 推荐。配置里映射到中文 id |
+| 百分号编码 | `X-Neko-Entity: %E8%A7%92%E8%89%B2%3A%E7%8C%AB%E7%8C%AB` | 服务端 `DecodeHeaderValue` 还原 |
+| URL 查询参数 | `/ws?entity=角色:猫猫` | URL 可安全承载中文 |
+
+配置：
+
+```json
+"entity_aliases": {
+  "maomao": "角色:猫猫",
+  "cat": "角色:猫猫",
+  "world": "世界",
+  "living": "客厅"
+}
+```
+
+别名只在**解析身份**时起作用，得到的仍是真实 id，因此后续的库视图、
+分区授权、工具参数都按真实 id 走——隔离没有被绕过。
+
+实测（绑定 `cat-readonly` + `X-Neko-Entity: maomao`）：
+
+```
+查 角色:猫猫        → 名字 = 猫猫        ✅
+查 角色:梦梦        → 实体不存在         ✅ 隔离仍生效
+查 客厅（全局）     → 值 = 客厅          ✅ 全局可见
+```
+
+### 19.4 测试
+
+- `TestDecodeHeaderValue`：ASCII 原样、百分号编码还原、坏编码不炸
+- `TestHeaderPrincipalDecodesEntity`：编码过的头解析出中文实体
+- `TestResolveEntity`：别名解析、非别名原样返回、不配别名时行为不变
