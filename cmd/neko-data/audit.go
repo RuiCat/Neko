@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
 )
 
 // flatten 把嵌套 map 展开成叶子路径集合；列表/标量算叶子。

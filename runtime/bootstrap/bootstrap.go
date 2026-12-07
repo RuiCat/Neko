@@ -1,0 +1,314 @@
+// Package bootstrap assembles the shared AstrBox runtime for every MCP entrypoint.
+package bootstrap
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/neko/diagnostics"
+	"github.com/RuiCat/Neko/neko/engine"
+	"github.com/RuiCat/Neko/neko/entity"
+	"github.com/RuiCat/Neko/neko/events"
+	"github.com/RuiCat/Neko/neko/function"
+	"github.com/RuiCat/Neko/neko/observation"
+	"github.com/RuiCat/Neko/neko/script"
+	"github.com/RuiCat/Neko/persona/blackboard"
+	"github.com/RuiCat/Neko/persona/compensation"
+	"github.com/RuiCat/Neko/persona/expert"
+	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/learn/mlp"
+	"github.com/RuiCat/Neko/persona/learn/samples"
+	"github.com/RuiCat/Neko/pipeline/repair"
+	"github.com/RuiCat/Neko/runtime/control/ops"
+	"github.com/RuiCat/Neko/runtime/emote"
+	"github.com/RuiCat/Neko/runtime/mcpserver"
+	"github.com/RuiCat/Neko/store/hardstate"
+	"github.com/RuiCat/Neko/store/journal"
+	"github.com/RuiCat/Neko/store/sessionboard"
+)
+
+// Options selects the runtime locations. Empty strings follow the historical
+// flag defaults: the current directory for config, data and scripts.
+type Options struct {
+	// DataDir holds entities.json, templates/, archives/ and logs/.
+	DataDir string
+	// ScriptsDir holds scripts.json, *.neko and rules.json.
+	ScriptsDir string
+	// ConfigPath is the domain config JSON; a missing file means defaults.
+	ConfigPath string
+	// Journal enables per-turn journaling under <dataDir>/journal. It is opt-in
+	// so tests and embedders that do not want a background writer stay
+	// unchanged (the writer goroutine would race temp-dir cleanup).
+	Journal bool
+	// NightlyAt enables the in-process daily decay at local "HH:MM"; empty
+	// disables it.
+	NightlyAt string
+	// NightlyFactor is the decay factor; 0 uses DEFAULT_NIGHTLY_FACTOR.
+	NightlyFactor float64
+	// NightlyPipeline additionally runs the P3 offline pipeline (triage,
+	// repair, regression gate) on every nightly tick.
+	NightlyPipeline bool
+	// EmoteDir is the emote library directory (emote_index.json, vec_db.*,
+	// img/). Empty resolves through $ASTRBOX_EMOTE_DIR, then config.json's
+	// emote_dir, then the emote package's legacy default (see resolveEmoteDir).
+	EmoteDir string
+}
+
+// Runtime is the assembled engine shared by astrbox-mcp and dsh-mcp. It owns
+// one store, engine, event system, registry, diagnostics store and state logger.
+type Runtime struct {
+	Config      config.Config
+	Store       *entity.Store
+	Machine     *engine.StateMachine
+	Funcs       *function.Executor
+	Events      *events.System
+	Registry    *registry.Registry
+	Diagnostics *diagnostics.Store
+	StateLogger *engine.StateLogger
+	Journal     *journal.Writer
+	// JournalSequence issues snapshot IDs and is seeded from the journal.
+	JournalSequence *hardstate.Sequence
+	// HardState defines which fields the snapshot captures.
+	HardState hardstate.Schema
+	Board     *blackboard.Board
+	// Observations is the append-only change stream behind every push; the tick
+	// writes it and the control plane serves it.
+	Observations *observation.Bus
+	// ObservationRule decides which paths are worth pushing.
+	ObservationRule *observation.Policy
+	// SessionBoards keeps the workspace/global session boards; the control
+	// plane's /boards routes read and write it.
+	SessionBoards *sessionboard.Store
+	// Experts is the per-entity family of expert pools.
+	Experts *expert.Set
+	// ExpertsPath is where the expert contexts are persisted.
+	ExpertsPath string
+	Assembler   *compensation.Assembler
+	DataDir     string
+	ScriptsDir  string
+	// EmoteDir is passed to the emote_find backend.
+	EmoteDir        string
+	nightlyStop     chan struct{}
+	nightlyDone     chan struct{}
+	nightlyPipeline bool
+}
+
+// New loads config, data and scripts, replays scripts and assembles a Runtime.
+// Fatal load failures are returned; recoverable ones are logged and skipped,
+// matching the historical astrbox-mcp startup behavior.
+func New(options Options) (*Runtime, error) {
+	domainConfig, err := config.Load(options.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("配置加载失败: %v", err)
+	}
+	if err := config.Set(domainConfig); err != nil {
+		return nil, fmt.Errorf("配置无效: %v", err)
+	}
+
+	store := entity.NewStore(options.DataDir)
+	if err := store.Load(); err != nil {
+		return nil, fmt.Errorf("加载数据目录失败: %v", err)
+	}
+	if err := store.MigrateUserEntities(); err != nil {
+		log.Printf("astrbox: 拆分用户实体失败: %v", err)
+	}
+	machine := engine.New(store)
+	machine.SetDecisionLog(filepath.Join(options.DataDir, "llm_decisions.json"))
+	funcs := function.New(store)
+	eventSystem := events.NewSystem(store, funcs)
+	machine.SetFuncCaller(funcs)
+
+	if rules, err := loadRules(filepath.Join(options.ScriptsDir, "rules.json")); err != nil {
+		log.Printf("astrbox: rules.json 跳过: %v", err)
+	} else if len(rules) > 0 {
+		machine.AddRules(rules)
+	}
+
+	reg, err := registry.New(store, machine, filepath.Join(options.DataDir, "scripts.json"), options.ScriptsDir)
+	if err != nil {
+		return nil, fmt.Errorf("加载脚本注册表失败: %v", err)
+	}
+	reg.SetFunctionSink(eventSystem)
+
+	diagStore := diagnostics.New(diagnostics.DEFAULT_CAPACITY)
+	reg.SetDiagnostics(diagStore)
+
+	replay := reg.ReplayAll()
+	if len(reg.List()) == 0 {
+		seeded, err := reg.BootstrapFromSources()
+		if err != nil {
+			log.Printf("astrbox: 从 scripts/ 引导失败: %v", err)
+		} else if len(seeded.Replayed) > 0 || len(seeded.Failed) > 0 {
+			log.Printf("astrbox: 注册表为空，已从 scripts/ 引导 %d 个脚本 (failed=%d)",
+				len(seeded.Replayed), len(seeded.Failed))
+		}
+	}
+	log.Printf("astrbox: 实体 %d, 模板 %d, 规则 %d, 脚本 %d (replayed=%d skipped=%d failed=%d)",
+		store.Count(), len(store.ListTemplates()), len(machine.Rules()), len(reg.List()),
+		len(replay.Replayed), len(replay.Skipped), len(replay.Failed))
+	if len(replay.Failed) > 0 {
+		log.Printf("astrbox: 重放失败脚本: %v", replay.Failed)
+		for name, details := range replay.Details {
+			log.Printf("  - %s: %v", name, details)
+		}
+	}
+	if findings := reg.ScanConsistency(); findings > 0 {
+		log.Printf("astrbox: 脚本一致性检查发现 %d 个问题（可通过 diagnostics_query 查看）", findings)
+	}
+	if repairRules, ruleErr := repair.LoadRules(repair.RulesPath(options.DataDir)); ruleErr != nil {
+		log.Printf("astrbox: 读取修复规则失败: %v", ruleErr)
+	} else if len(repairRules) > 0 {
+		machine.AddRules(repairRules)
+		log.Printf("astrbox: 已加载修复规则 %d 条", len(repairRules))
+	}
+
+	// 兜底房子：模板就绪后立刻建房子+房间并回填位置，之后所有实体都有
+	// 可解析的场景（否则场景温度解析失败会顺着代谢链一路失败）。
+	ensureFallbackHouse(store)
+
+	journalDir := filepath.Join(options.DataDir, "journal")
+	sequence := hardstate.NewSequence()
+	if maxSeq, err := journal.MaxSequence(journalDir, time.Now()); err != nil {
+		log.Printf("astrbox: 恢复交互日志序号失败: %v", err)
+	} else {
+		sequence.SetLast(maxSeq)
+	}
+	var journalWriter *journal.Writer
+	if options.Journal {
+		journalWriter = journal.NewWriter(journalDir)
+	}
+	board := blackboard.New()
+	// Observation v2 replaces the per-entity event boards: one append-only
+	// stream per scope, filtered at read time by observation.json.
+	observations := observation.NewBus()
+	observationPolicy, policyErr := observation.LoadPolicy(filepath.Join(options.DataDir, "observation.json"))
+	if policyErr != nil {
+		log.Printf("astrbox: 观察策略解析失败（按内置策略继续）: %v", policyErr)
+	}
+	// Seed every entity's current non-noise state once so a state projection
+	// can show long-lived fields that never change after creation.
+	for _, ent := range store.ListAll() {
+		observation.SeedEntity(observations, observationPolicy, ent.ID, ent.Snapshot())
+	}
+	// Session boards are a separate subsystem (K30): a missing file is an empty
+	// store, a corrupt one is logged and the control plane keeps serving empty.
+	sessionBoards := sessionboard.NewStore(filepath.Join(options.DataDir, sessionboard.FILE_NAME))
+	if err := sessionBoards.Load(); err != nil {
+		log.Printf("astrbox: 加载会话黑板失败（按空黑板继续）: %v", err)
+	}
+	experts := expert.NewDefaultSet(expert.DEFAULT_CONTEXT_CAPACITY)
+	expertsPath := filepath.Join(options.DataDir, "experts.json")
+	if err := expert.LoadSetFile(expertsPath, experts); err != nil {
+		log.Printf("astrbox: 恢复专家上下文失败: %v", err)
+	}
+	// 旧版本把桥接推送当成用户原话写进记忆，这些回声条目会在下一轮补偿包里
+	// 把 NPC 自己的推送和回复再喂回去；加载时清掉（新条目已在写入侧拦截）。
+	if dropped := experts.DropInjectedEchoes(); dropped > 0 {
+		log.Printf("astrbox: 清理注入回声记忆 %d 条", dropped)
+	}
+	ruleGate := gate.NewRuleGate()
+	gateImpl := gate.Gate(ruleGate)
+	gateModelPath := filepath.Join(options.DataDir, "models", "gate-mlp-v1.json")
+	if model, loadErr := mlp.LoadFile(gateModelPath); loadErr == nil {
+		gateImpl = gate.NewModelGate(model, ruleGate, "gate-mlp-v1")
+		log.Printf("astrbox: 门控模型已加载 %s（层宽 %v）", gateModelPath, model.Layers())
+	} else if !errors.Is(loadErr, os.ErrNotExist) {
+		log.Printf("astrbox: 门控模型加载失败，回落规则门控: %v", loadErr)
+	}
+	// 门控样本记录：默认开启（训练数据靠它积累），写失败只记日志、不影响回合。
+	samplesPath := filepath.Join(options.DataDir, samples.SAMPLES_DIR, samples.SAMPLES_FILE)
+	if sampleWriter, sampleErr := samples.NewWriter(samplesPath); sampleErr == nil {
+		gateImpl = samples.NewRecordingGate(gateImpl, sampleWriter, func(err error) {
+			log.Printf("astrbox: 门控样本记录失败: %v", err)
+		})
+	} else {
+		log.Printf("astrbox: 门控样本记录未启用: %v", sampleErr)
+	}
+	assembler := compensation.NewAssembler(gateImpl, experts)
+
+	runtime := &Runtime{
+		Config:          domainConfig,
+		Store:           store,
+		Machine:         machine,
+		Funcs:           funcs,
+		Events:          eventSystem,
+		Registry:        reg,
+		Diagnostics:     diagStore,
+		StateLogger:     engine.NewStateLogger(filepath.Join(options.DataDir, "logs"), 7),
+		Journal:         journalWriter,
+		JournalSequence: sequence,
+		HardState:       hardstate.DefaultSchema(),
+		Board:           board,
+		Observations:    observations,
+		ObservationRule: observationPolicy,
+		SessionBoards:   sessionBoards,
+		Experts:         experts,
+		ExpertsPath:     expertsPath,
+		Assembler:       assembler,
+		DataDir:         options.DataDir,
+		ScriptsDir:      options.ScriptsDir,
+		EmoteDir:        resolveEmoteDir(options, domainConfig),
+	}
+	runtime.startNightly(options)
+	return runtime, nil
+}
+
+// Close persists expert contexts and flushes the journal writer. Callers that
+// own the runtime should call it on shutdown; records queued after Close are
+// rejected with an error.
+func (r *Runtime) Close() error {
+	r.stopNightly()
+	if err := r.SaveExperts(); err != nil {
+		return err
+	}
+	if r.Journal == nil {
+		return nil
+	}
+	return r.Journal.Close()
+}
+
+// SaveExperts persists the experts' working memory to <data-dir>/experts.json.
+func (r *Runtime) SaveExperts() error {
+	if r.Experts == nil || r.ExpertsPath == "" {
+		return nil
+	}
+	return expert.SaveSetFile(r.ExpertsPath, r.Experts)
+}
+
+// NewMCPServer wires the runtime into an MCP tool server, keeping the tool
+// registry and result conventions of astrbox-mcp unchanged.
+func (r *Runtime) NewMCPServer() *mcpserver.Server {
+	server := mcpserver.New(r.Store, r.Machine, r.Registry)
+	server.SetDataDir(r.DataDir)
+	server.SetEventBridge(r.Events.Bridge())
+	server.SetEventBus(r.Events.Bus())
+	server.SetDiagnostics(r.Diagnostics)
+	server.SetStateLogger(r.StateLogger)
+	if r.Journal != nil {
+		server.SetJournal(r.Journal, r.JournalSequence, r.HardState)
+	}
+	if r.Assembler != nil {
+		server.SetLearningLoop(r.Board, r.Assembler)
+	}
+	if r.Observations != nil {
+		server.SetObservations(r.Observations, r.ObservationRule)
+	}
+	server.SetOpsDeps(ops.Deps{
+		Store: r.Store, Machine: r.Machine, Experts: r.Experts, DataDir: r.DataDir,
+	})
+	server.SetEmoteClient(emote.NewClient(emote.Config{Dir: r.EmoteDir}))
+	return server
+}
+
+func loadRules(path string) ([]engine.Rule, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return engine.ParseRules(raw)
+}

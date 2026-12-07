@@ -1,0 +1,12 @@
+go 1.25.0
+
+use (
+	./cmd
+	./config
+	./internal
+	./neko
+	./persona
+	./pipeline
+	./runtime
+	./store
+)

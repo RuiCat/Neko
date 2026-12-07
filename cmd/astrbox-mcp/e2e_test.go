@@ -15,7 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/RuiCat/Neko/internal/config"
+	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/internal/testutil"
 )
 

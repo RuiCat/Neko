@@ -1,0 +1,533 @@
+# 结构调整：库分层 + 统一数据库 + 虚拟文件系统
+
+> 状态：**第 1 阶段已实施**（2026-12-07）——多模块拆分与 `go.work` 已落地，
+> 见 §10「已实施状态」。其余阶段仍在规划中。
+>
+> 本文**取代** `workspace-split-plan.md`、`mcp-decoupling-plan.md`、
+> `bound-entity-db-plan.md` 三份的结论；那三份保留为过程记录。
+
+## 1. 目标
+
+四件事，按优先级：
+
+1. **分层**：`neko`、`mcp`、`ws` 作为**底层库**，各自只实现自身核心功能；
+   主程序 `neko-mcp` 装配它们。
+2. **传输框架化**：`mcp` 与 `ws` 像 `net/http` 那样，只提供
+   **注册 + 身份认证 + 隔离**，不含任何业务。
+3. **数据统一入库**：不再用 JSON 文件存业务数据，全部走数据库。
+4. **虚拟文件系统**：业务层的文件操作经 VFS 走数据库，可审计、可按实体隔离。
+
+## 2. 分层
+
+```
+┌───────────────────────────────────────────────────────────────┐
+│  neko-mcp（主程序）                                             │
+│  · 进程生命周期、监听端口/socket、信号、日志                      │
+│  · 实现 Resolver（绑定身份→子库）与 Resource（二进制资源）        │
+│  · 装配各库、注册两类工具、装配数据库与 VFS                        │
+└────────────┬──────────────────┬──────────────────┬────────────┘
+             │                  │                  │
+    ┌────────▼───────┐  ┌───────▼───────┐  ┌───────▼─────────┐
+    │  mcp（库）      │  │  ws（库）      │  │  neko（库）       │
+    │ stdio/http     │  │ websocket     │  │ .neko 语言        │
+    │ 不做业务        │  │ 不做业务       │  │ 实体/引擎/脚本     │
+    └────────┬───────┘  └───────┬───────┘  └───────┬─────────┘
+             │                  │                  │
+             └──────────┬───────┘                  │
+                        │                          │
+              ┌─────────▼──────────┐               │
+              │  tool（库）         │               │
+              │  Tool / BoundTool  │               │
+              │  Registry / Scope  │               │
+              └─────────┬──────────┘               │
+                        │                          │
+                        └────────────┬─────────────┘
+                                     │ 依赖方向单向 ↓
+                        ┌────────────▼──────────────┐
+                        │  store（库）                │
+                        │  数据库 + VFS 实现          │
+                        │  全局库 / 实体库 / 文件表    │
+                        └───────────────────────────┘
+```
+
+`tool` 层是这次调整的关键新增：它持有 `Tool`/`BoundTool` 接口与 `Registry`，
+**不依赖 `mcp` 或 `ws`**，所以两个传输能共用同一份工具定义。
+
+
+五条硬规则：
+
+1. **`neko` 不 import `mcp` / `ws` / `tool`**——领域层不知道传输层存在。
+2. **`mcp` / `ws` 不 import `neko`**——框架不认识「实体」「脚本」这些概念。
+3. **`tool` 不 import `mcp` / `ws`**——工具定义与传输无关。
+4. **所有库都不 import 主程序**；主程序单向依赖它们。
+5. **`neko` 不做任何 `os.*` 直接 I/O**，一切文件操作经注入的 `vfs.FS` 接口。
+
+第 4 条是「数据统一入库」能否成立的分水岭。现状有 **23 个包**直接做文件 I/O
+（`registry` 11 处、`flow` 9 处、`emote` 7 处、`repair` 6 处……），
+不做接口化就无法真正脱离本地文件。
+
+## 3. `mcp` 与 `ws`：注册式框架，两类工具
+
+### 3.1 核心区分：带不带子数据库
+
+`mcp` 框架只认两种工具，区别只有一条——**是否附带子数据库**：
+
+| | **通用工具**（Generic） | **绑定工具**（Bound） |
+|---|---|---|
+| 注册方式 | `Register(Tool)` | `RegisterBound(BoundTool)` |
+| 认证 | **不需要**，无 key 也能调 | **需要**，连接头带身份 |
+| 子数据库 | 无（不注入 DB） | **有**，框架按绑定解析出该实体的库，注入 ctx |
+| 参数里的 `entity` | 无（与实体无关） | **不需要**（来自连接绑定，不是参数） |
+| 典型用途 | 版本、健康检查、脚本管理、指标、工具清单 | 角色状态读写、tick、观测、诊断、记忆、任务 |
+
+这条区分同时解决了三个问题：
+
+1. **认证只加在需要的地方**——`stats`、`neko_script_list` 这类不需要身份，
+   强制认证只是给客户端添麻烦。
+2. **越权从根上消失**——绑定工具的实体来自握手，不是调用参数，
+   客户端无法「换个 entity 试试」。
+3. **隔离自然落地**——有 DB 才有隔离问题；没有 DB 的工具不需要隔离策略。
+
+### 3.2 形状：与 `net/http` 同构
+
+```go
+// net/http
+mux := http.NewServeMux()
+mux.HandleFunc("/x", handler)
+(&http.Server{Handler: mux, Addr: ":8080"}).ListenAndServe()
+```
+
+```go
+// mcp —— 同名同形状，不替你监听
+srv := mcp.NewServer(mcp.Options{
+    Auth:    auth,       // 只被绑定工具使用
+    Resolve: resolve,    // Principal + 请求头 → 实体 + 子库
+    Notify:  notify,     // 可选：绑定工具的推送出口（见 §3.5）
+})
+
+// 通用工具：无认证、无 DB
+srv.Register(mcp.Tool{
+    Name: "stats",
+    Handler: func(ctx context.Context, in StatsIn) (StatsOut, error) { ... },
+})
+
+// 绑定工具：认证通过后，ctx 里有 scope，scope.DB() 就是该实体的库
+srv.RegisterBound(mcp.BoundTool{
+    Name: "entity_state_get",
+    Handler: func(ctx context.Context, scope mcp.Scope, in GetIn) (GetOut, error) {
+        return readState(scope.DB(), in.Path)   // 不需要 entity 参数
+    },
+})
+
+srv.Serve(ctx, transport)   // stdio 或 streamable-http，由主程序决定
+```
+
+两种 handler 签名不同，**这是刻意的**：绑定工具多一个 `scope` 参数，
+编译器强制它必须拿到 DB 才能工作，写不出「忘了用绑定库」的代码。
+
+### 3.3 框架提供 / 不提供
+
+| 提供 | 不提供 |
+|---|---|
+| 注册面（两类）、按 Group 开关 | 任何业务工具 |
+| 认证（仅绑定工具） | 「实体」这个概念（由 `Resolve` 实现决定） |
+| `Scope` 注入 ctx | 数据库 schema |
+| 连接注册表（用于 WS 回调） | 监听（`Listen` 是主程序的事） |
+| 统一错误包装、调用审计 | 隔离策略的具体规则 |
+
+```go
+// 框架定义，主程序实现
+type Resolver interface {
+    // Resolve 把请求头解析成「绑定身份 + 子库」。
+    Resolve(ctx context.Context, header http.Header) (Scope, error)
+}
+
+type Scope interface {
+    PrincipalID() string      // 审计用
+    Entity() string           // 绑定实体（存在 Attrs 里的那一个）
+    DB() store.DB             // 子数据库（实体库 ⊕ 全局库视图）
+    FS() vfs.FS               // 该实体的文件视图
+    Notify(topic string, v any) error   // 向该连接的 WS 通道推送（见 §3.5）
+}
+```
+
+`mcp` 包**不 import 领域包**：`Scope` 里的 `store.DB` / `vfs.FS` 都是接口，
+由主程序注入实现。这样它能原样复用到任何领域。
+
+### 3.4 `ws` 与 `mcp` 共用同一套工具定义
+
+两者只是传输不同，工具定义应当只有一份：
+
+```go
+// 同一份 Tool / BoundTool，注册到两个传输
+type Registry struct{ ... }             // 存放两侧注册的工具
+reg.Register(statsTool)
+reg.RegisterBound(entityGetTool)
+
+mcpSrv := mcp.NewServer(...); reg.BindMCP(mcpSrv)
+gw     := ws.NewGateway(...); reg.BindWS(gw)
+```
+
+好处：业务工具写一次，MCP 与 WS 两个入口行为必然一致；
+测试只需覆盖一份。
+
+因此 `mcp` / `ws` 之上有一个更薄的 `tool` 包存放 `Tool` / `BoundTool` / `Registry`
+与 `Scope` 接口定义——**它不依赖 `mcp` 或 `ws`**，只依赖 `store`/`vfs` 的接口。
+
+```
+tool（接口 + 注册表）
+  ├── mcp（stdio/http 传输）
+  └── ws （websocket 传输）
+```
+
+### 3.5 WS 回调：绑定连接的推送通道
+
+「支持组成 ws 回调」落在 `Scope.Notify`：
+
+```go
+// 绑定工具可以在执行过程中向同一连接的 WS 推送
+func (h *TickHandler) Handle(ctx context.Context, scope mcp.Scope, in TickIn) (TickOut, error) {
+    result := engine.Tick(scope.DB())
+    for _, tr := range result.Transitions {
+        _ = scope.Notify("tick.transition", tr)   // 不阻断主流程
+    }
+    return tickOut(result), nil
+}
+```
+
+框架侧需要**连接注册表**：
+
+```go
+type Hub interface {
+    // Attach 把一个 WS 连接登记到某个 Scope；同一实体可以有多个连接。
+    Attach(scope Scope, conn Conn)
+    Detach(scope Scope, conn Conn)
+    // Push 向该实体的所有连接广播；无连接时返回 nil（不是错误）。
+    Push(principalID, topic string, payload any) int
+}
+```
+
+三条约束：
+
+1. **推送是尽力而为**：连接不在线不报错，调用方不因推送失败而失败。
+2. **按实体隔离**：`Push` 只到同一 `Principal`/`Entity` 的连接，
+   框架不提供「广播给所有角色」的接口（那属于业务自己组装）。
+3. **顺序**：同一连接内按调用顺序投递；跨连接不保证。
+
+现有 `runtime/monitor/ws` 已有连接管理 + 帧写入 + 订阅 topic 的骨架
+（`client.go` / `hub.go`），`ws` 库可以直接沿用它的握手与写帧部分，
+把「订阅固定 topic」改成「按 Scope 推送」。
+
+### 3.6 工具分类结果（现有 34 个）
+
+按「是否需要子库」重分，两类大致如下（迁移时逐个确认）：
+
+**绑定工具（约 8 个）** —— 参数里不再需要 `entity`：
+
+```
+entity_state_get / entity_state_set / entity_delete / entity_snapshot
+state_machine_tick / state_machine_resolve
+observation_get / diagnostics_query
+```
+
+**通用工具（其余）** —— 不需要认证、不需要 DB：
+
+```
+stats / inventory / world_clock / event_log
+neko_script_list / neko_script_read / neko_script_write / neko_script_apply
+neko_script_validate / neko_script_remove
+gate_status / gate_teach / gate_train / judge_run
+nightly_run / candidates_list / candidate_resolve / candidate_apply
+repair_rollback / flow_run / emote_find
+```
+
+有几个是**边界情形**，需要单独判断：
+
+| 工具 | 问题 | 建议 |
+|---|---|---|
+| `entity_create` | 创建新实体 = 创建新子库，本身不属于任何实体 | 通用工具，但要求调用方带 `create` scope |
+| `entity_query` | 跨实体查询，不属于任何单个实体 | 通用工具（读全局索引表） |
+| `context_send` | 向某个实体的上下文发消息 | 绑定工具（发给自己） |
+| `flow_run` | 结算会写多个实体 | 绑定工具（以自己为主体发起） |
+
+## 4. 数据库：全局库 + 实体库
+
+（沿用并收敛 `bound-entity-db-plan.md` 的结论）
+
+| | 全局库 | 实体库 |
+|---|---|---|
+| 内容 | 世界、场景/房间、物品账本、共享模板 | 该角色的数据、记忆、任务、关系 |
+| 数量 | 每进程一个 | 每实体一个 |
+| 写者 | 引擎（时钟、在场同步） | 只有绑定该实体的连接 |
+| 文件 | `data/world.db` | `data/entities/<实体>.db` |
+
+`Router.View(entityID)` 返回「实体库 ⊕ 全局库」的合并视图，
+**引擎仍然只看到一个 DB**，读写路由藏在 View 里。
+
+选型：`modernc.org/sqlite`（纯 Go、无 cgo、单文件可交叉编译）。
+表结构用「路径 → JSON 值」单表起步，不拆强类型列（脚本字段上千且随时变化）。
+
+## 5. 虚拟文件系统
+
+### 5.1 为什么需要
+
+「脚本作为工具接入」意味着用户会通过工具写脚本、改模板、存附件。
+如果这些还落在宿主的真实磁盘上：
+
+- 无法按实体隔离（猫猫能读梦梦的文件）；
+- 无法审计（谁在什么时候改了哪个文件）；
+- 无法随实体库一起备份/迁移。
+
+VFS 把这些变成数据库里的记录，同时对外表现为一个普通文件接口。
+
+### 5.2 接口
+
+```go
+// vfs 包（被 mcp / ws / neko 共同引用，不依赖它们）
+type FS interface {
+    ReadFile(ctx context.Context, name string) ([]byte, error)
+    WriteFile(ctx context.Context, name string, data []byte, opts WriteOptions) error
+    Remove(ctx context.Context, name string) error
+    Stat(ctx context.Context, name string) (FileInfo, error)
+    List(ctx context.Context, dir string) ([]FileInfo, error)
+    // Open 给需要流式读写的大文件（见 §5.4）
+    Open(ctx context.Context, name string, flag int) (File, error)
+}
+```
+
+路径语义与 `os` 对齐（`/` 分隔、`..` 拒绝、绝对路径相对于作用域根），
+上层用起来像 `os`，但落地在数据库。
+
+### 5.3 落库形态
+
+```sql
+-- 文件元信息：与实体库/全局库同库同表结构
+CREATE TABLE file (
+  path       TEXT PRIMARY KEY,   -- 作用域内路径，如 /scripts/task/taskRules.neko
+  size       INTEGER NOT NULL,
+  mode       INTEGER NOT NULL,
+  sha256     TEXT NOT NULL,      -- 内容寻址
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  author     TEXT NOT NULL       -- Principal.ID，审计用
+);
+-- 小文件内容直接内联；大文件走 blob
+CREATE TABLE file_blob (
+  sha256 TEXT PRIMARY KEY,
+  data   BLOB NOT NULL           -- 相同内容只存一份（去重）
+);
+-- 每次写入的审计流水（append-only）
+CREATE TABLE file_revision (
+  path      TEXT NOT NULL,
+  sha256    TEXT NOT NULL,
+  written_at TEXT NOT NULL,
+  author    TEXT NOT NULL,
+  op        TEXT NOT NULL        -- create / update / delete
+);
+```
+
+三个设计点：
+
+1. **内容寻址**：`sha256` 做主键去重。脚本反复保存同一内容不占额外空间，
+   也天然支持「回滚到某个 revision」。
+2. **审计表 append-only**：`file_revision` 只增不改，回答「谁在何时改了什么」。
+3. **小文件内联、大文件走 blob**：低于阈值（如 64 KiB）直接存 `file_blob`，
+   超过的走流式（§5.4）。
+
+### 5.4 必须留在真实文件系统的东西（重要）
+
+这一步不能一刀切。三类东西**不适合**进数据库：
+
+| 类别 | 例子 | 规模 | 处理 |
+|---|---|---|---|
+| **二进制资源** | 表情库 `emote_index.json`、`vec_db.npz`、`img/*.png` | GB 级 | 保留真实 FS，DB 只存**引用**（路径 + sha256 + 元信息） |
+| **进程资源** | Unix socket、监听端口、日志文件 | 系统级 | 留在主程序，库不接触 |
+| **训练产物** | `models/gate-mlp-v1.json`、`training/*` | 中 | 可选入库；默认留 FS，DB 记元信息 |
+
+理由：SQLite 存 GB 级 BLOB 会让单库膨胀到无法备份（拷一个 `.db` 就是几个 GB），
+且 `npz` 需要随机访问，BLOB 不适合。
+
+所以 VFS 的定位是「**业务文件**的虚拟化」，不是「所有字节的虚拟化」。
+`emote` 这类资源走「DB 索引 + 真实文件」，由主程序注入一个 `AssetFS` 实现。
+
+### 5.5 现有 I/O 的迁移清单
+
+23 个包有直接 I/O，按性质分三类：
+
+| 性质 | 包 | 目标 |
+|---|---|---|
+| **业务文件** | `registry`（脚本源 11 处）、`flow`（9）、`repair`（6）、`triage`（2） | 改走 `vfs.FS` |
+| **状态持久化** | `entity`（4）、`journal`（2）、`sessionboard`（1）、`observation`（1）、`candidates`（1）、`referenceset`（1）、`annotations`（1） | 改成 DB 表，不再有文件 |
+| **资源/产物** | `emote`（7）、`learn`（2）、`nightly`（1）、`expert`（1） | 留 FS + DB 元信息（`AssetFS`） |
+
+`neko` 库内只剩第一类与第二类，**没有第三类**——资源类全部由主程序装配。
+
+## 6. 目录结构
+
+```
+Neko/
+├── go.work
+├── neko/                    module github.com/RuiCat/Neko/neko
+│   ├── lang/                .neko 扫描、AST、解析
+│   ├── compile/             AST → 模板/规则/函数/事件
+│   ├── entity/              实体与模板（只依赖 vfs，不做 os I/O）
+│   ├── engine/              条件、效果、Tick、冲突
+│   ├── function/            @函数 解释器
+│   ├── events/              字段变化 → @事件
+│   ├── registry/            脚本注册表（源文件走 vfs）
+│   └── diagnostics/
+├── tool/                    module github.com/RuiCat/Neko/tool
+│   ├── tool.go              Tool / BoundTool 接口
+│   ├── registry.go          Registry：注册两类工具、按 Group 开关
+│   └── scope.go             Scope 接口（DB / FS / Notify）
+├── mcp/                     module github.com/RuiCat/Neko/mcp
+│   ├── server.go            注册面绑定 tool.Registry
+│   ├── resolver.go          Resolver 接口（唯一与认证相关的抽象）
+│   ├── hub.go               连接注册表（WS 回调用）
+│   └── transport/           stdio、streamable-http
+├── ws/                      module github.com/RuiCat/Neko/ws
+│   ├── gateway.go           注册面绑定 tool.Registry
+│   ├── hub.go               连接管理与推送
+│   └── handler.go
+├── store/                   module github.com/RuiCat/Neko/store
+│   ├── sqlite/              全局库 / 实体库实现
+│   ├── router.go            View(entity) = 实体库 ⊕ 全局库
+│   └── vfs/                 DB-backed FS 实现
+├── neko-mcp/                主程序（module 或 cmd）
+│   ├── main.go              装配、监听、信号
+│   ├── tools/               业务工具的注册实现
+│   ├── auth/                Authenticator 实现
+│   └── isolate/             Isolator 实现
+├── scripts/                 .neko 脚本初始内容（首次启动导入 VFS）
+├── plugins/                 DSH 插件（JS）
+└── docs/
+```
+
+注意 `scripts/` 的定位变化：它从「运行时读取的源目录」变成
+**「首次启动的导入源」**——导入后源文件进 VFS，运行时不再读磁盘。
+
+## 7. 迁移阶段
+
+| 阶段 | 内容 | 风险 | 验收 |
+|---|---|---|---|
+| **0** | `vfs.FS` 接口 + `osfs` 实现（直通真实 FS） | 低 | 全仓库测试绿；行为零变化 |
+| **1** | `neko` 库内 23 处 I/O 改走 `vfs.FS` 注入 | 中 | 与阶段 0 同（只是换了实现） |
+| **2** | `store/sqlite` + `Router.View`（全局库 ⊕ 实体库） | 中 | 同一套测试跑 JSON 与 SQLite 两种后端 |
+| **3** | `store/vfs`（DB 文件表 + 内容寻址 + 审计） | 中 | 文件读写往返一致、审计流水可查 |
+| **4** | 拆 `mcp` 库：从 `mcpserver` 抽出框架部分 | 中 | 原 34 个工具清单不变 |
+| **5** | 拆 `ws` 库：复用 `monitor/ws` 的握手 | 中 | WS 与 MCP 调同一处理器结果一致 |
+| **6** | `neko-mcp` 主程序装配，旧 `cmd/*` 逐步退役 | 高 | 端到端：连接 → 认证 → 绑定 → 工具 → DB |
+| **7** | 资源类（emote 等）改为 `AssetFS` 引用 | 低 | 表情检索结果不变 |
+
+顺序理由：**先做接口（0、1），再做实现（2、3），最后拆框架（4、5）**。
+反过来做会让 SQLite 直接绑死在 `*entity.Store` 的 33 处调用上。
+
+阶段 1 是唯一「改动面大但没有可见收益」的一步（23 个包、几百处调用），
+但它决定了后面能不能真的做到「不用本地 JSON」。
+
+## 8. 风险与取舍
+
+| 风险 | 说明 | 缓解 |
+|---|---|---|
+| 阶段 1 工程量被低估 | 23 个包、`registry` 的 symlink/路径穿越校验都要在 VFS 上重做 | 先只替换「读」，写留到阶段 3；symlink 语义直接废弃（VFS 无符号链接） |
+| 双库跨实体查询变难 | `QuerySelector` 现在全库扫 | 全局库保留只读索引表 `entity_id → type`，跨实体查询走它 |
+| 工具迁移丢失行为 | 34 个工具散在 `mcpserver` 各文件 | 阶段 4 只搬位置不改逻辑，用现有 e2e 兜底 |
+| 主程序变胖 | 所有业务的注册都在 `neko-mcp` | 按 `tools/` 子包拆（`tools/entity`、`tools/script`、`tools/memory`） |
+| 用户直接拷 `entities.json` 的备份习惯 | 切库后失效 | 提供 `neko-mcp export/import` 做 JSON 往返 |
+| 二进制资源入库导致库膨胀 | emote 是 GB 级 | 按 §5.4 保留真实 FS，DB 只存引用 |
+
+**明确不做**：
+
+- 不用 Go 的 `plugin` 动态加载（跨平台差）；「脚本作为工具」靠 `.neko` 解释执行而非编译插件。
+- 不让 `mcp` 包内置监听（保持 `net/http` 那种「框架不替你 `ListenAndServe`」的分工）。
+- 不把 GB 级二进制塞进 SQLite。
+
+## 9. 待决策
+
+1. **`neko-mcp` 是独立 module 还是 `cmd/` 下的二进制？**
+   独立 module 更彻底（可以单独发版），`cmd/` 更省事（go.work 不用加第五项）。
+2. **`scripts/` 首次导入后还读不读磁盘？**
+   建议：读（`--scripts-dir` 存在就用它覆盖导入一次），之后只读 VFS。
+   这样开发时改脚本不必每次都走工具。
+3. **文件审计保留多久？** `file_revision` 是 append-only，无上限会一直长。
+   建议按天/条数裁剪，与服务端 `logs/` 的 7 天策略一致。
+4. **`ws` 是否与 `mcp` 共用一套 `Tool` 定义？**
+   建议共用（同一份 `Schema` + `Handler`），差异只在「怎么把响应编回去」。
+   这样业务工具写一次，两个传输都能用。
+5. **旧的 `astrbox-mcp` / `dsh-mcp` / `neko-chat` 等 10 个二进制怎么处置？**
+   建议保留 `dsh-mcp`（DSH 适配器）与 `neko-mcp`（通用），其余合并或降级为子命令。
+
+## 10. 已实施状态（2026-12-07）
+
+### 10.1 已完成的：多模块 workspace
+
+根目录不再有 `go.mod`，改用 `go.work` 串联 8 个模块：
+
+| 模块 | 文件数 | 行数 | 说明 |
+|---|---|---|---|
+| `config/` | 2 | 339 | 域词汇配置，所有模块的种子 |
+| `neko/` | 201 | 31214 | 领域层：`lang` `compile` `entity` `engine` `function` |
+| | | | `events` `observation` `diagnostics` `script` `flow` |
+| `store/` | 27 | 3785 | 持久化：`hardstate` `journal` `sessionboard` |
+| `persona/` | 26 | 3882 | 人格补偿：`gate` `expert` `learn` `blackboard` `compensation` |
+| `pipeline/` | 23 | 2462 | 离线：`nightly` `triage` `repair` `regression` |
+| | | | `replay` `metrics` `annotations` `referenceset` `candidates` |
+| `runtime/` | 150 | 20926 | 装配与服务：`bootstrap` `mcpserver` `control` |
+| | | | `monitor` `driver` `emote` `chat` `llm` |
+| `cmd/` | 30 | 3778 | 10 个二进制入口 |
+| `internal/` | 1 | 42 | 仅剩 `testutil`（测试辅助） |
+
+**依赖方向已验证无环**（按 `go list` 实测的组间 import 边）：
+
+```
+cmd → config, neko, store, persona, pipeline, runtime
+runtime → config, neko, store, persona, pipeline
+pipeline → neko, store, persona
+persona → store
+store → config, neko
+neko → config
+config → （无）
+```
+
+### 10.2 两个实施中发现的问题
+
+**1. `~/.config/go/env` 里的 `GOFLAGS=-mod=mod` 会阻断 workspace。**
+该机器上这个设置是历史遗留（非本仓库引入），workspace 模式下 `go build` 会报
+`-mod may only be set to readonly or vendor when in workspace mode`。
+已把该行清空。换机器时若遇到同样报错，先查 `go env GOFLAGS`。
+
+**2. 根目录没有 `go.mod` 后，`go build ./...` 不再可用。**
+Go 的语义是「`./...` 必须在某个模块内」。所以 Makefile 改成按模块循环：
+
+```make
+MODULES := config neko store persona pipeline runtime cmd internal
+test:
+	@for m in $(MODULES); do $(GO) test ./$$m/... -count=1 || exit 1; done
+```
+
+新增 `make workspace`（=`go work sync`）用于同步各模块依赖版本。
+
+### 10.3 模块间版本策略
+
+当前各模块之间用 `replace => ../xxx` 互相指向，**只在 workspace 内有效**。
+这意味着：
+
+- 本地开发完全正常（`go.work` 让所有模块同时生效）；
+- 但**无法 `go get` 单个模块**——要让外部复用 `neko` 模块，必须先打 tag
+  （`neko/v0.1.0`）并去掉 `replace`。
+
+这是模块化的持续成本。如果 `neko` 始终只服务本仓库，可以永久保持 `replace` 形态；
+如果要发布，需要引入 `git tag neko/vX.Y.Z` 的发版流程。
+
+### 10.4 尚未实施的
+
+规划 §7 的阶段 0–7（VFS 接口、SQLite、`tool` 层、`mcp`/`ws` 库、主程序装配）
+**都还没开始**。当前只是「把包按模块分好了」，以下仍是原样：
+
+- 数据仍在 `entities.json` / `templates/*.json`；
+- `runtime/mcpserver` 仍是框架与业务混在一起；
+- 没有 `tool` 包、没有 `mcp`/`ws` 独立库；
+- 23 个包仍在直接做文件 I/O。
+
+换句话说：**这次完成的是「目录与模块边界」，不是「架构分层」**。
+下一步应当从 §7 的阶段 0（`vfs.FS` 接口）开始。

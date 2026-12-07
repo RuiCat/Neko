@@ -112,7 +112,7 @@ kcal / mL / 0.1°C / mmHg / mg/dL / g / 分钟；比例用千分比（‰），�
 
 ```bash
 GOCACHE=$PWD/.local/gocache go run ./.local/probe
-GOCACHE=$PWD/.local/gocache go test ./internal/engine -count=1
+GOCACHE=$PWD/.local/gocache go test ./neko/engine -count=1
 ```
 
 探针会：扫描 `scripts/**/*.neko` → 按「模板→组合→函数→规则」应用 → 建一个测试实体 → 跑常规/孕期/并发症/分娩/日 tick 多阶段。

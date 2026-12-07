@@ -159,7 +159,7 @@ make build                      # 产出 bin/neko-data
 ## 6. 验证
 
 ```bash
-GOCACHE=$PWD/.local/gocache go test ./cmd/neko-data ./internal/registry -count=1
+GOCACHE=$PWD/.local/gocache go test ./cmd/neko-data ./neko/script -count=1
 ./bin/neko-data -data-dir /tmp/x -scripts-dir scripts extract -from 旧scripts目录 -out .local/legacy-extract
 # extract 会按条目拆分资料库：任务模板/行为模板/性行为流程/性行为事件
 GOCACHE=$PWD/.local/gocache go run ./.local/probe        # 内核冒烟（不读内容层）

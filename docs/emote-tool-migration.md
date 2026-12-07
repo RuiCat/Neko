@@ -1,6 +1,6 @@
 # 表情工具迁移准备包（Python `cat_find_emote` → Go MCP）
 
-> 状态：**已实施（2026-11-10）**：`internal/emote` + `emote_find` + `astrbox-emote` CLI 已落地，A1–A9 实测结果见 §10。
+> 状态：**已实施（2026-11-10）**：`runtime/emote` + `emote_find` + `astrbox-emote` CLI 已落地，A1–A9 实测结果见 §10。
 > 范围经用户 2026-11-10 确认：**查找链路 + 向量库构建维护链路**。
 > 冻结基线：`legacy/python-astrbox/` 与 `~/data/catworkspace/` 的现有行为与数据格式；本文所有断言带
 > `文件:行` 或实测命令，未实测的标 **假设**。
@@ -126,19 +126,19 @@ Python 侧的表情工具是**一个薄工具层 + 三个检索脚本 + 四个�
 
 | 能力单元 | Python 位置 | Go 落点（建议） | 备注 |
 |---|---|---|---|
-| MCP 工具注册 | `tools.py:1032-1075` | `internal/mcpserver/emoteTools.go` + `internal/mcpserver/server.go:140-158` 挂一行 | 注册模式见 `internal/mcpserver/stateTools.go:24-47`；工具总数将 29→30 |
+| MCP 工具注册 | `tools.py:1032-1075` | `runtime/mcpserver/emoteTools.go` + `runtime/mcpserver/server.go:140-158` 挂一行 | 注册模式见 `runtime/mcpserver/stateTools.go:24-47`；工具总数将 29→30 |
 | 参数/返回契约 | `tools.py:1036,1071-1074` | 参数 `text`(必填)、`top`(默认 3，上限夹紧)；返回 JSON（决策 d4） | 项目返回约定 `docs/mcp-tools.md:29-31` |
 | 表情目录配置 | `RuntimeConfig.catworkspace_dir`（`legacy/python-astrbox/runtime_config.py:11`） | `-emote-dir` + `ASTRBOX_EMOTE_DIR`，默认 `~/data/catworkspace/emotes`；`cmd/astrbox-mcp/main.go:16-23,57-69` 现有 flag/env 模式 | 数据**不进仓库**（888MB 图 + 105MB JSON） |
-| Ollama 嵌入客户端 | `emote_vec_db.py:32-39` | `internal/emote/embedder.go`（`net/http`，60s 超时，可复用 `internal/llm/httpProvider.go:17-38` 的超时/重试风格） | 超时/非 2xx/维度≠meta dim 都要显式错误 |
-| npz 读取 | `np.load` | `internal/emote/npz.go`（zip + `.npy` 头解析，f32 LE，C order，只读） | **唯一非标准库工作量**（决策 d2） |
-| 检索 | `emote_vec_db.py:82-249` | `internal/emote/search.go`（意图表/负向词/R18/打分逐项复刻）+ `internal/emote/data.go`（索引加载与缓存） | 词表硬编码照抄，不得「顺便优化」 |
-| 关键词回退 | `emote_matcher.py:37-120` | `internal/emote/keyword.go` | 决策 d3 |
+| Ollama 嵌入客户端 | `emote_vec_db.py:32-39` | `runtime/emote/embedder.go`（`net/http`，60s 超时，可复用 `runtime/llm/httpProvider.go:17-38` 的超时/重试风格） | 超时/非 2xx/维度≠meta dim 都要显式错误 |
+| npz 读取 | `np.load` | `runtime/emote/npz.go`（zip + `.npy` 头解析，f32 LE，C order，只读） | **唯一非标准库工作量**（决策 d2） |
+| 检索 | `emote_vec_db.py:82-249` | `runtime/emote/search.go`（意图表/负向词/R18/打分逐项复刻）+ `runtime/emote/data.go`（索引加载与缓存） | 词表硬编码照抄，不得「顺便优化」 |
+| 关键词回退 | `emote_matcher.py:37-120` | `runtime/emote/keyword.go` | 决策 d3 |
 | 向量回退 | `emote_matcher_v2.py:56-97` | 并入 `search.go` 的二级分支 | 105MB JSON 仅回退时加载 |
-| 构建：向量 | `build_emote_vectors.py` | `cmd/` 新子命令 + `internal/emote/build.go` | 并发 + 断点续传 + 原子落盘；记录 `model/dim/built_at/index_sha256` |
+| 构建：向量 | `build_emote_vectors.py` | `cmd/` 新子命令 + `runtime/emote/build.go` | 并发 + 断点续传 + 原子落盘；记录 `model/dim/built_at/index_sha256` |
 | 构建：聚类 | `emote_vec_db.py:41-80` | 同上 | KMeans 复刻 k=128/seed/20 轮（风险 R2） |
 | 构建：簇分析 | `build_cluster_analysis.py` | **不迁移**（保留 Python/shell） | 视觉模型低频 |
 | 构建：场景层 | `finalize_emote_vec.sh` | **不迁移**（G3） | — |
-| 测试基线 | `verify_emote_negkw.py` | `internal/emote/*_test.go` + 小夹具（判定词与期望，不含图片） | 见 §5 A3 |
+| 测试基线 | `verify_emote_negkw.py` | `runtime/emote/*_test.go` + 小夹具（判定词与期望，不含图片） | 见 §5 A3 |
 | 文档 | `docs/parity.md:52` 现状「未迁移」 | 实施时更新该行 + `docs/mcp-tools.md` 工具条目 | — |
 
 **模块化约束**（`code-modularity`，动手即生效）：单功能文件 <500 有效行、多功能 <1000；命名 `camelCase`（类型 `PascalCase`）；
@@ -195,9 +195,9 @@ R18 过滤词表与语义、意图词表/负向词、`sim 0.35` 阈值、打分�
 
 | 编号 | 验收项 | 命令 / 判据 |
 |---|---|---|
-| A1 | 工具注册 | `go test ./internal/mcpserver -run TestEmoteToolRegistered -v`：`tools/list` 含新工具，`required=["text"]`，`top` 有默认说明 |
+| A1 | 工具注册 | `go test ./runtime/mcpserver -run TestEmoteToolRegistered -v`：`tools/list` 含新工具，`required=["text"]`，`top` 有默认说明 |
 | A2 | 检索一致性 | 固定 3 查询（§2.7）× top-3，Go 与 Python 基线 **file 交集 ≥2/3**；全部命中关系记入夹具 |
-| A3 | 行为回归 | 把 `verify_emote_negkw.py` 8 条判定 1:1 转 Go 测试（正/负向意图、R18、困/难过）：`go test ./internal/emote -run TestEmoteRegression -v` 全 PASS |
+| A3 | 行为回归 | 把 `verify_emote_negkw.py` 8 条判定 1:1 转 Go 测试（正/负向意图、R18、困/难过）：`go test ./runtime/emote -run TestEmoteRegression -v` 全 PASS |
 | A4 | 降级链 | 临时目录复制 `vec_db.npz`→改名，验证走二级；`emote_vectors.json` 也移走 → 三级关键词；三级缺索引 → `❌` 且文案含路径 |
 | A5 | 构建可复算 | `go run ./cmd/<构建入口> emote build --index <tmp>/emote_index.json --out <tmp>/emotes --model nomic-embed-text`（子命令名 Phase 0 冻结）：产出 `vec_db.npz`（Python `np.load` 可读）+ `vec_db.json`；**中断后续跑**不重复嵌入（断点续传） |
 | A6 | 确定性 | 同参数构建两次，`X` 数组逐元素相等、`labels` 相等；同查询两次结果完全相同 |
@@ -270,12 +270,12 @@ sha256sum ~/data/catworkspace/emotes/{vec_db.npz,cluster_analysis.json,emote_ind
 
 ## 9. 下一步（实施轮草案，**批准后才动手**）
 
-1. **Phase 0 冻结**：拍板 d1-d5；把 §4 契约落成 `internal/emote/contract_test.go` 的夹具常量（词表/阈值/字段名）。
+1. **Phase 0 冻结**：拍板 d1-d5；把 §4 契约落成 `runtime/emote/contract_test.go` 的夹具常量（词表/阈值/字段名）。
 2. **Phase 1 只读检索**：`npz.go` + `data.go` + `embedder.go` + `search.go` + `emoteTools.go`（不写任何数据文件）；A1/A2/A3/A6 通过。
 3. **Phase 2 构建**：`build.go` + 子命令（并发+断点续传+原子写）；A5 在临时目录跑通，不碰线上。
 4. **Phase 3 收口**：A4/A7/A8/A9 + `runs/emote-tool/60-verification.md` 记录实测输出；更新 `docs/parity.md` 与 `docs/mcp-tools.md`。
-5. **写域划分（L3 用）**：执行体 1 = `internal/emote/{npz,data,embedder}.go`；执行体 2 = `internal/emote/{search,keyword}.go` + `emoteTools.go`；
-   执行体 3 = `internal/emote/build.go` + `cmd/` 子命令；三片写域互斥，`go test ./internal/emote` 为共享推进判据。
+5. **写域划分（L3 用）**：执行体 1 = `runtime/emote/{npz,data,embedder}.go`；执行体 2 = `runtime/emote/{search,keyword}.go` + `emoteTools.go`；
+   执行体 3 = `runtime/emote/build.go` + `cmd/` 子命令；三片写域互斥，`go test ./runtime/emote` 为共享推进判据。
 
 ---
 
@@ -287,26 +287,26 @@ sha256sum ~/data/catworkspace/emotes/{vec_db.npz,cluster_analysis.json,emote_ind
 
 | 文件 | 内容 | 有效行量级 |
 |---|---|---|
-| `internal/emote/emote.go` | 类型/常量/错误/Config/DefaultDir/top 夹紧/分数舍入 | ~230 |
-| `internal/emote/npz.go` | npy/npz 读写（numpy 兼容，f4/i8，C order） | ~430 |
-| `internal/emote/data.go` | 有序索引加载、meta/npz/簇分析加载、路径解析、mtime 缓存指纹 | ~300 |
-| `internal/emote/embedder.go` | Ollama `/api/embeddings` 客户端（60s 超时，失败即错） | ~90 |
-| `internal/emote/search.go` | 主检索（Top20 簇 + 意图直查 + 负向 + R18 + 融合打分）与二级向量检索 | ~330 |
-| `internal/emote/keyword.go` | 三级关键词打分（INTENT_MAP / 2-4 汉字切片 / 暧昧过滤） | ~130 |
-| `internal/emote/client.go` | 三级降级编排、缓存、Summary/Validate | ~140 |
-| `internal/emote/build.go` | 向量构建（并发+断点续传+原子写）与 KMeans（seed 42 / 128 簇 / 20 轮） | ~400 |
-| `internal/mcpserver/emoteTools.go` | `emote_find` 工具（空文本短路、❌/JSON 约定） | ~60 |
+| `runtime/emote/emote.go` | 类型/常量/错误/Config/DefaultDir/top 夹紧/分数舍入 | ~230 |
+| `runtime/emote/npz.go` | npy/npz 读写（numpy 兼容，f4/i8，C order） | ~430 |
+| `runtime/emote/data.go` | 有序索引加载、meta/npz/簇分析加载、路径解析、mtime 缓存指纹 | ~300 |
+| `runtime/emote/embedder.go` | Ollama `/api/embeddings` 客户端（60s 超时，失败即错） | ~90 |
+| `runtime/emote/search.go` | 主检索（Top20 簇 + 意图直查 + 负向 + R18 + 融合打分）与二级向量检索 | ~330 |
+| `runtime/emote/keyword.go` | 三级关键词打分（INTENT_MAP / 2-4 汉字切片 / 暧昧过滤） | ~130 |
+| `runtime/emote/client.go` | 三级降级编排、缓存、Summary/Validate | ~140 |
+| `runtime/emote/build.go` | 向量构建（并发+断点续传+原子写）与 KMeans（seed 42 / 128 簇 / 20 轮） | ~400 |
+| `runtime/mcpserver/emoteTools.go` | `emote_find` 工具（空文本短路、❌/JSON 约定） | ~60 |
 | `cmd/astrbox-emote/main.go` | CLI：`find` / `build` / `info` | ~190 |
 | 接线 | `server.go`、`bootstrap.go`、两个 `cmd/*/main.go`（`-emote-dir`/`ASTRBOX_EMOTE_DIR`）、`Makefile`（`bin/astrbox-emote`） | 少量 |
 
-测试：`npz_test.go`、`data_test.go`、`search_test.go`、`keyword_test.go`、`client_test.go`、`build_test.go`、`integration_test.go`（真实数据回归，`ASTRBOX_EMOTE_INTEGRATION=1` 才跑）、`mcpserver/emoteTools_test.go`；夹具 `internal/emote/testdata/sample*.npz`（numpy 生成）。
+测试：`npz_test.go`、`data_test.go`、`search_test.go`、`keyword_test.go`、`client_test.go`、`build_test.go`、`integration_test.go`（真实数据回归，`ASTRBOX_EMOTE_INTEGRATION=1` 才跑）、`mcpserver/emoteTools_test.go`；夹具 `runtime/emote/testdata/sample*.npz`（numpy 生成）。
 
 ### 10.2 A1–A9 实测
 
 | 项 | 结果 | 证据 |
 |---|---|---|
-| A1 工具注册 | PASS | `go test ./internal/mcpserver -run TestEmoteToolRegistered`：`emote_find` 在 `tools/list`，空文本 → `❌ text 不能为空`，缺数据 → `❌ …表情库索引缺失` |
-| A2 检索一致性 | PASS（3/3 精确命中） | `ASTRBOX_EMOTE_INTEGRATION=1 go test ./internal/emote -run TestIntegrationEmoteBaseline -v`：三查询 top-3 与 Python 基线**完全相同**，top 分数 0.7888 / 0.8080 / 0.8029 |
+| A1 工具注册 | PASS | `go test ./runtime/mcpserver -run TestEmoteToolRegistered`：`emote_find` 在 `tools/list`，空文本 → `❌ text 不能为空`，缺数据 → `❌ …表情库索引缺失` |
+| A2 检索一致性 | PASS（3/3 精确命中） | `ASTRBOX_EMOTE_INTEGRATION=1 go test ./runtime/emote -run TestIntegrationEmoteBaseline -v`：三查询 top-3 与 Python 基线**完全相同**，top 分数 0.7888 / 0.8080 / 0.8029 |
 | A3 行为回归 | PASS（8/8） | `-run TestIntegrationEmoteRegression -v`：抱抱/抱头/亲亲/害羞/R18/摸头/困/难过 全部 PASS |
 | A4 降级链 | PASS（三级） | 临时目录 symlink：有 npz → `source=vec_db`；去 npz → `source=vectors`；只留 index → `source=keyword`；空目录 → `❌ 表情库索引缺失: <路径>` |
 | A5 构建可复算 | PASS | `astrbox-emote build -limit 20 -clusters 4 -iterations 5`：20 条嵌入 0.6s；Python `np.load` 读出 `X(20,768) f4 / centers(4,768) f4 / labels(20,) i8`；`vec_db.json` 含 `model / dim / count / built_at / indexSha256`（sha 与 `emote_index.json` 实测 `90b1061a…` 一致）；二次运行 `embedded=0 skipped=20` |
@@ -330,9 +330,9 @@ sha256sum ~/data/catworkspace/emotes/{vec_db.npz,cluster_analysis.json,emote_ind
 
 - **`make test` 全量已全绿**（2026-11-10 收尾）：此前 2 个既存失败来自 `scripts/` 新增脚本造成的语料基线漂移
   （`scripts/kernel/behavior/cat_metabolism.neko`、`scripts/cat_metabolism.neko`），已按实测刷新冻结基线：
-  `internal/neko` 语料 188→190 文件、clean 186→188、totals `[56,1843,5,16,0]`→`[58,1851,5,16,0]`；
-  `internal/registry` 注册 186→187。复跑 `make test` exit 0（node 274 pass）。
-- `internal/registry` 的注册数来自本地 `data/scripts.json`（gitignore），后续新增脚本注册后需同步该基线（注释已写明来源）。
+  `neko/lang` 语料 188→190 文件、clean 186→188、totals `[56,1843,5,16,0]`→`[58,1851,5,16,0]`；
+  `neko/script` 注册 186→187。复跑 `make test` exit 0（node 274 pass）。
+- `neko/script` 的注册数来自本地 `data/scripts.json`（gitignore），后续新增脚本注册后需同步该基线（注释已写明来源）。
 - 视觉簇分析（`build_cluster_analysis.py`）与场景层（`finalize_emote_vec.sh` / `scene_db.*`）保留 Python/shell，不迁移（G3/d5）。
 - 线上 `dsh-mcp` 已重启并验证：`emote_find` 作为桥接工具可用（见 10.2 A1-live 行）。
 - 异盘备份仍被 ro 挂载阻塞（见最终回复的复算命令）。

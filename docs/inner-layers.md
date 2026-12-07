@@ -156,7 +156,7 @@
 
 ```bash
 GOCACHE=$PWD/.local/gocache go run ./.local/probe-interior
-GOCACHE=$PWD/.local/gocache go test ./internal/registry ./internal/engine -count=1
+GOCACHE=$PWD/.local/gocache go test ./neko/script ./neko/engine -count=1
 ```
 
 探针实测输出（2026-11-18）：

@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
-	"github.com/RuiCat/Neko/internal/neko"
+	"github.com/RuiCat/Neko/neko/lang"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
 )
 
 // contentInstance is one @实例 block: the id is the instance access path and

@@ -6,7 +6,7 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
 )
 
 func runCreate(runtime *bootstrap.Runtime, args []string) error {

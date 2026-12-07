@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
 )
 
 func usage() {

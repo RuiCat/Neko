@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/RuiCat/Neko/internal/annotations"
-	"github.com/RuiCat/Neko/internal/journal"
-	"github.com/RuiCat/Neko/internal/metrics"
+	"github.com/RuiCat/Neko/pipeline/annotations"
+	"github.com/RuiCat/Neko/pipeline/metrics"
+	"github.com/RuiCat/Neko/store/journal"
 )
 
 func main() {

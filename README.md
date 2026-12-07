@@ -6,21 +6,50 @@
 
 > 仓库名是 **Neko**，Go module 路径为 `github.com/RuiCat/Neko`；二进制与 DSH 插件沿用历史产品名 AstrBox（`astrbox-mcp`、`dsh-mcp`、`dsh-astrbox`），两者不是同一个命名轴。
 
+## 模块结构（go.work）
+
+根目录没有 `go.mod`，而是用 `go.work` 串联 8 个模块。**`go build ./...` 在根目录不可用**
+（`./...` 必须在某个模块内），请用 `make build` / `make test`，或对单个模块跑 `go test ./neko/...`。
+
+```text
+go.work
+├── config/     域词汇配置（所有模块的种子）
+├── neko/       领域层：.neko 语言、实体、引擎、脚本、flow
+├── store/      持久化：hardstate / journal / sessionboard
+├── persona/    人格补偿：gate / expert / learn / blackboard / compensation
+├── pipeline/   离线流水线：nightly / triage / repair / regression / replay
+├── runtime/    装配与服务：bootstrap / mcpserver / control / monitor / driver
+├── cmd/        10 个二进制入口
+└── internal/   仅剩 testutil（测试辅助）
+```
+
+依赖方向单向：`config ← neko ← store ← persona ← pipeline ← runtime ← cmd`
+（方向从右到左依赖，无环；实测于 `go list`）。
+
+常用命令：
+
+```bash
+make build        # 产出 bin/ 下 10 个二进制
+make test         # 逐模块跑测试（根目录 ./... 不可用）
+make lint         # 逐模块 vet + gofmt 检查
+make workspace    # go work sync
+```
+
 ## 仓库布局
 
 | 路径 | 内容 |
 |---|---|
 | `cmd/astrbox-mcp/` | MCP 服务入口（stdio / HTTP） |
-| `internal/neko/` | `.neko` 词法分析、语法分析、AST |
-| `internal/compiler/` | AST → 模板 / 规则 / 函数 / 事件 |
-| `internal/registry/` | 脚本注册表：增量应用、引用计数、重启重放 |
-| `internal/entity/` | 实体模型、模板继承、路径解析、持久化 |
-| `internal/engine/` | 条件求值、效果应用、状态机 Tick、冲突 |
-| `internal/function/` | `@函数` 解释器（变量/分支/循环/实体读写） |
-| `internal/events/` | 字段变化 → `@事件` → `@函数` 的桥接与事件总线 |
-| `internal/config/` | 基础配置层：状态词汇、全局实体、默认场景/事件字段/分类字段、HTTP token |
-| `internal/diagnostics/` | 诊断环形存储：脚本/tick/校验告警的去重与作用域查询 |
-| `internal/mcpserver/` | MCP 工具注册与处理器 |
+| `neko/lang/` | `.neko` 词法分析、语法分析、AST |
+| `neko/compile/` | AST → 模板 / 规则 / 函数 / 事件 |
+| `neko/script/` | 脚本注册表：增量应用、引用计数、重启重放 |
+| `neko/entity/` | 实体模型、模板继承、路径解析、持久化 |
+| `neko/engine/` | 条件求值、效果应用、状态机 Tick、冲突 |
+| `neko/function/` | `@函数` 解释器（变量/分支/循环/实体读写） |
+| `neko/events/` | 字段变化 → `@事件` → `@函数` 的桥接与事件总线 |
+| `config/` | 基础配置层：状态词汇、全局实体、默认场景/事件字段/分类字段、HTTP token |
+| `neko/diagnostics/` | 诊断环形存储：脚本/tick/校验告警的去重与作用域查询 |
+| `runtime/mcpserver/` | MCP 工具注册与处理器 |
 | `data/` | **本地运行数据（不进版本库）**：`entities.json`（环境实体）、`user/entities.json`（NPC）、`scripts.json`、`templates/`、`archives/`、`logs/`、`emotes/`（表情库，路径见 `docs/config.md` 的 `emote_dir`） |
 | `scripts/` | `.neko` 脚本源文件：手写按 `core/behavior/rules/scene/r18/meta/` 归档；机器生成放 `generated/{auto,derive,repair}/`；工具放 `tools/`。未注册的旧副本归档在 `archive/scripts-orphans/`（不在 `scripts/` 下，不参与引导） |
 | `legacy/python-astrbox/` | 原 Python 实现（冻结参考，不参与构建） |

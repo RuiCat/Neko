@@ -5,30 +5,36 @@
 ```text
 cmd/astrbox-mcp
       │
-internal/mcpserver ──► internal/registry ──► internal/compiler ──► internal/neko
+runtime/mcpserver ──► neko/script ──► neko/compile ──► neko/lang
       │                      │                     │
       │                      ▼                     ▼
-      └────────────► internal/engine ◄────── internal/entity
+      └────────────► neko/engine ◄────── neko/entity
                              ▲
-                  internal/function ◄── internal/events
+                  neko/function ◄── neko/events
 ```
 
-依赖方向单向：`neko` 与 `entity` 不依赖其他内部包；`engine` 只依赖 `entity`；`function` 只依赖 `neko`/`entity`；`events` 依赖 `engine`/`entity`/`neko`；`compiler` 依赖 `neko`/`engine`/`entity`；`registry` 依赖 `compiler`/`engine`/`entity`/`neko`/`diagnostics`；`diagnostics` 只依赖标准库；`mcpserver` 依赖前几者与 `entity`；`cmd` 只做装配。
+依赖方向单向：`lang` 与 `entity` 不依赖其他内部包；`engine` 只依赖 `entity`；`function` 只依赖 `lang`/`entity`；`events` 依赖 `engine`/`entity`/`lang`；`compile` 依赖 `lang`/`engine`/`entity`；`script` 依赖 `compile`/`engine`/`entity`/`lang`/`diagnostics`；`diagnostics` 只依赖标准库；`mcpserver` 依赖前几者与 `entity`；`cmd` 只做装配。
+
+模块级依赖（`go.work`，无环）：
+
+```text
+config ← neko ← store ← persona ← pipeline ← runtime ← cmd
+```
 
 ## 各包职责
 
 | 包 | 职责 | 不做什么 |
 |---|---|---|
-| `internal/neko` | `.neko` 顶层块扫描（`ScanBlocks`）、AST（`ScriptAST`）、语法分析（`Parse`），fail-soft 收集错误 | 不编译、不解析条件语义 |
-| `internal/entity` | 实体模型与模板继承、点分路径读写、选择器/查询、`entities.json` 持久化 | 不做事件与规则 |
-| `internal/engine` | 条件编译/求值、效果文本应用、规则 CRUD、`Tick`、冲突收集与仲裁、值限幅 | 不解析 `.neko`、不落盘 |
-| `internal/compiler` | AST → 模板（展开注解）、规则（条件重写、动作降级、分支）、函数/事件透传 | 不注册、不执行 |
-| `internal/function` | `@函数` 解释执行：变量、分支、循环、列表/字符串操作、实体路径读写、函数互调 | 不做事件分发 |
-| `internal/events` | 从模板注解构建 schema，字段变化触发 `@事件`，按条件调用 `@函数` 处理器 | 不定义规则语义 |
-| `internal/diagnostics` | 有界诊断环形存储：去重、严重级、按实体/脚本作用域查询 | 不持有实体/规则、不主动扫描 |
-| `internal/config` | 基础配置层：状态组、状态定义字段、默认子组的进程级配置与 JSON 加载 | 不持有实体或规则 |
-| `internal/registry` | 脚本 hash、增量应用、引用计数、源文件落盘、`scripts.json`、重启重放 | 不定义规则语义 |
-| `internal/mcpserver` | MCP 工具 schema 与处理器，把引擎能力暴露给客户端 | 不实现领域逻辑 |
+| `neko/lang` | `.neko` 顶层块扫描（`ScanBlocks`）、AST（`ScriptAST`）、语法分析（`Parse`），fail-soft 收集错误 | 不编译、不解析条件语义 |
+| `neko/entity` | 实体模型与模板继承、点分路径读写、选择器/查询、`entities.json` 持久化 | 不做事件与规则 |
+| `neko/engine` | 条件编译/求值、效果文本应用、规则 CRUD、`Tick`、冲突收集与仲裁、值限幅 | 不解析 `.neko`、不落盘 |
+| `neko/compile` | AST → 模板（展开注解）、规则（条件重写、动作降级、分支）、函数/事件透传 | 不注册、不执行 |
+| `neko/function` | `@函数` 解释执行：变量、分支、循环、列表/字符串操作、实体路径读写、函数互调 | 不做事件分发 |
+| `neko/events` | 从模板注解构建 schema，字段变化触发 `@事件`，按条件调用 `@函数` 处理器 | 不定义规则语义 |
+| `neko/diagnostics` | 有界诊断环形存储：去重、严重级、按实体/脚本作用域查询 | 不持有实体/规则、不主动扫描 |
+| `config` | 基础配置层：状态组、状态定义字段、默认子组的进程级配置与 JSON 加载 | 不持有实体或规则 |
+| `neko/script` | 脚本 hash、增量应用、引用计数、源文件落盘、`scripts.json`、重启重放 | 不定义规则语义 |
+| `runtime/mcpserver` | MCP 工具 schema 与处理器，把引擎能力暴露给客户端 | 不实现领域逻辑 |
 | `cmd/astrbox-mcp` | 装配：加载数据 → 重放脚本 → 选择 stdio/HTTP 传输 | 无业务逻辑 |
 
 ## 启动流程
@@ -48,7 +54,7 @@ internal/mcpserver ──► internal/registry ──► internal/compiler ─�
 
 ## 配置层
 
-`internal/config` 保存三项域词汇，默认值与旧行为一致：
+`config` 保存三项域词汇，默认值与旧行为一致：
 
 | 配置 | 默认 | 使用方 |
 |---|---|---|
@@ -126,7 +132,7 @@ MCP 请求
         └─ 日志：tick 结果追加到 data/logs/state_YYYY-MM-DD.log
 ```
 
-诊断（`internal/diagnostics`）是**派生数据**：脚本 apply/remove/replay、tick 错误与冲突、schema 校验
+诊断（`neko/diagnostics`）是**派生数据**：脚本 apply/remove/replay、tick 错误与冲突、schema 校验
 都会写入一个容量 512 的环形缓冲区；`entity_state_get` 在完整数据查询时附带摘要，
 `diagnostics_query` 提供完整过滤视图。诊断不落盘，不参与规则语义。
 

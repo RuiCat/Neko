@@ -200,7 +200,7 @@
 
 **已实现（本轮）**
 
-- **`readonly` 拦截写入**：模板注解 `readonly` 在 `Entity.Set` 处强制生效，写入返回 `ValidationError`（回归：`internal/entity/readonly_test.go`）。
+- **`readonly` 拦截写入**：模板注解 `readonly` 在 `Entity.Set` 处强制生效，写入返回 `ValidationError`（回归：`neko/entity/readonly_test.go`）。
 - **`@事件` 动作行编译告警**：事件体里的动作行不会被执行成副作用，编译期现在明确告警「请改用 `@函数` 处理器」，不再静默忽略。
 
 **设计决策（保持现状，不是缺陷）**

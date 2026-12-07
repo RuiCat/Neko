@@ -4,7 +4,7 @@
 > Observation v2 并删除；本文保留为迁移前的分析与决策记录，其中 `blackboardText.mjs` / `subscriptionFilter.mjs` /
 > `config.subscription*` 等模块与配置键均**已不存在**。当前行为见 [dsh-plugin.md](dsh-plugin.md) 的「状态变化推送」节。
 
-> 范围：`internal/{eventboard,blackboard,sessionboard,compensation}`、`internal/control` 的 board 路由、
+> 范围：`internal/{eventboard,blackboard,sessionboard,compensation}`、`runtime/control` 的 board 路由、
 > `plugins/dsh-astrbox/lib/{prompt,blackboardText,sessionBoard*,dialogFeed,subscription*}*`。
 > 结论：**三套「板」+ 四种「推送出口」+ 43 个配置键**，概念与时间语义重叠，建议按「观测 → 过滤 → 渲染 → 出口」统一。
 

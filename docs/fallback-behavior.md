@@ -5,8 +5,8 @@
 >
 > 实现落点：`scripts/kernel/request/`（模型/函数/规则 8700–8799）、`scripts/kernel/life/`
 > （生活内核 730 段）、`scripts/rules/behavior/dailyRules.neko`（洗澡恢复 8950）、
-> `internal/mcpserver/publish.go`（升级钩子）、`internal/driver/driver.go`（`ContextForEntity`）。
-> 验证：`go test ./internal/registry -run Fallback` + `./internal/mcpserver -run Publish`。
+> `runtime/mcpserver/publish.go`（升级钩子）、`runtime/driver/driver.go`（`ContextForEntity`）。
+> 验证：`go test ./neko/script -run Fallback` + `./runtime/mcpserver -run Publish`。
 >
 > 实现期间偏离/细化了三处，见 §10。
 
@@ -199,7 +199,7 @@ Observation v2 / 会话黑板 → 主会话注入）。它够用来「发一句�
 1. **现状数值**，让模型判断强度而非只看标签；
 2. **可选项清单**，且来自真实数据（同场景素材、已解锁动作），不是硬编码；
 3. **回写目标字段与工具名**，避免模型写 `代谢.胃内容` 这类计算层字段
-   （`internal/flow/settle/paths.go` 已把 `代谢.`/`行为.`/`睡眠.`/`事件.`/`状态.`
+   （`neko/flow/settle/paths.go` 已把 `代谢.`/`行为.`/`睡眠.`/`事件.`/`状态.`
    列为 `computedLayerPrefixes`，进程内结算不许写，但 MCP 工具不受此限制——
    所以卡片里要明说）。
 
@@ -225,7 +225,7 @@ C 的取舍理由：日常需求不打扰对话，只在「空腹 1.5 小时仍�
 指向 urgent。但这条路走不通：
 
 ```go
-// internal/driver/routes.go:148
+// runtime/driver/routes.go:148
 strings.NewReplacer(
     "{{event}}", event.Name, "{{entity}}", event.Entity, "{{field}}", event.Field,
     "{{old}}", ..., "{{new}}", ..., "{{delta}}", ...)
@@ -237,7 +237,7 @@ strings.NewReplacer(
 所以 C 走 Go 侧的小钩子，与现有的 `SetBoardPublisher` 同构：
 
 ```go
-// internal/mcpserver/publish.go 里新增
+// runtime/mcpserver/publish.go 里新增
 // SetEscalationPublisher wires the upgrade channel: when 请求.已发 reaches 2
 // (the first resend went unanswered), the tick hands the request card to the
 // caller. Nil keeps the escalation script-only.
@@ -287,8 +287,8 @@ func (d *Driver) ContextForEntity(entityID string) (string, bool) {
 | `scripts/kernel/interact/pushFunctions.neko:5` | `推送.时间 = 代谢.流逝分钟` 语义已错，改为累积分钟或直接删掉该字段 |
 | `observation.example.json` | 加 `{"pattern": "交互.推送.版本", "tier": "noise"}`、`{"pattern": "交互.推送.时间", "tier": "noise"}`、`{"pattern": "请求.状态", "tier": "critical"}`、`{"pattern": "请求.紧迫度", "tier": "noise"}`、`{"pattern": "生活.*", "tier": "noise"}` |
 | `scripts/kernel/status/statusTick.neko:9700` | 投影 `角色状态.清洁 = 生活.清洁` |
-| `internal/driver/driver.go` | 新增 `ContextForEntity`（~10 行） |
-| `internal/mcpserver/publish.go` | 新增 `SetEscalationPublisher` + `请求.已发 >= 2` 分支（~30 行） |
+| `runtime/driver/driver.go` | 新增 `ContextForEntity`（~10 行） |
+| `runtime/mcpserver/publish.go` | 新增 `SetEscalationPublisher` + `请求.已发 >= 2` 分支（~30 行） |
 | `cmd/dsh-mcp/main.go` | 接线升级出口（~15 行） |
 | `docs/cognition-layers.md` | 补一节「兜底请求」，并在优先级表加 8700 段 |
 | `docs/script-push.md` | 说明 `交互.推送` 现在是请求行的出口之一，不是入口 |
@@ -302,8 +302,8 @@ func (d *Driver) ContextForEntity(entityID string) (string, bool) {
 - `scripts/kernel/life/lifeFunctions.neko`（`生活清洁下一步` / `生活无聊下一步`）
 - `scripts/kernel/life/lifeTick.neko`（衰减/累积，建议 730 段：早于行为派生，晚于睡眠）
 - `scripts/rules/behavior/dailyRules.neko`（洗澡恢复清洁）
-- `internal/registry/fallbackRequest_test.go`
-- `internal/mcpserver/publish_test.go` 增用例
+- `neko/script/fallbackRequest_test.go`
+- `runtime/mcpserver/publish_test.go` 增用例
 
 ## 8. 测试计划（真实脚本集上跑）
 
@@ -357,7 +357,7 @@ func (d *Driver) ContextForEntity(entityID string) (string, bool) {
 | 缺陷 | 症状 | 修法 |
 |---|---|---|
 | `bfEat` 写 `代谢.胃内容` | 该字段自器官账本化后是**投影**（1000 段由 `代谢胃内容下一步()` 从 `器官性状.胃.内容` 重算），下一 tick 即被覆盖 ⇒ 吃饭只饱一个 tick，饿了吃也没用 | 改为写器官账本：`$.器官性状.胃.内容 = 进食追加(...)`（`lifeFunctions.neko`） |
-| 动作值的函数求值失败后写回字面量 | `$.代谢.体温 = 代谢体温下一步()` 失败时把 `"代谢体温下一步()"` 写进数值字段，该字段变字符串，随后**所有读它的规则一起失败**（体温→体力→循环→器官，一次污染 60+ 字段），兜底自己也被打成 `请求.紧迫度="兜底紧迫度()"` 永久失效 | `applyOp` 检测到函数求值失败时**跳过该写入**并把原因记入 `TickResult.Errors`（`internal/engine`，新增 `funcCallFailure_test.go`） |
+| 动作值的函数求值失败后写回字面量 | `$.代谢.体温 = 代谢体温下一步()` 失败时把 `"代谢体温下一步()"` 写进数值字段，该字段变字符串，随后**所有读它的规则一起失败**（体温→体力→循环→器官，一次污染 60+ 字段），兜底自己也被打成 `请求.紧迫度="兜底紧迫度()"` 永久失效 | `applyOp` 检测到函数求值失败时**跳过该写入**并把原因记入 `TickResult.Errors`（`neko/engine`，新增 `funcCallFailure_test.go`） |
 
 第二个缺陷的触发条件很普通：实体写了 `位置.场景` 指向一个**不存在的场景实体**，
 `场景环境温读取()` 就返回 nil，然后整条代谢链静默冻结。修好后字段保留上一次的正确值，
@@ -368,7 +368,7 @@ func (d *Driver) ContextForEntity(entityID string) (string, bool) {
 | 缺口 | 处理 |
 |---|---|
 | 升级只在 `dsh-mcp` 接得上 | 未接驱动时（`astrbox-mcp` 单跑）改记一条诊断 `fallback.escalation`（warning），面板上能看到"有人在上限却没人管"，而不是静默 |
-| 词表靠人工保持一致 | 新增 `internal/registry/fallbackVocabulary_test.go`，从脚本源码解析两边的词表并强制 **卡片 ⊆ 规则**。反向不强制：规则可以接受卡片不推荐的同义词（`洗手`/`舔毛`），只记日志 |
+| 词表靠人工保持一致 | 新增 `neko/script/fallbackVocabulary_test.go`，从脚本源码解析两边的词表并强制 **卡片 ⊆ 规则**。反向不强制：规则可以接受卡片不推荐的同义词（`洗手`/`舔毛`），只记日志 |
 | `rqSatisfy` 无覆盖 | 新增两个用例：外部喂饱后自动关闭（`结果=已解决`、清空提示、冷却 30）、冷却期内需求仍在也不重发 |
 
 **10.7 仍然不做**：兜底不做「去哪」（缺移动层与 `场景.连接` 消费方）；
@@ -394,7 +394,7 @@ tick3(+60m)：饱食=45  饥饿=55  胃内容=678
 约 4 小时后饥饿越过 70，兜底才开始工作——这才是「日常行为」该有的节奏。
 
 顺带把一个踩点写进了 `locationModel.neko`：`位置.场景` 存的是**场景实体 ID**
-（`internal/engine/sceneOps.go` 用 `store.Get(id)` 直查），不是显示名；写错时
+（`neko/engine/sceneOps.go` 用 `store.Get(id)` 直查），不是显示名；写错时
 `场景环境温读取()` 解析失败，`代谢.环境温` 变 nil、体温计算连锁失败
 （有了 §10.5 的修复后只是跳过写入，不再污染字段）。
 
@@ -417,7 +417,7 @@ tick3(+60m)：饱食=45  饥饿=55  胃内容=678
 | `生活清洁日衰减` / `生活无聊每点分钟` | 12 / 30 | 生活账本速率 |
 
 脚本里剩下的数字只有定义性常数（`×70` 折算基准、`100` 刻度上限、`0` 下限）。
-`internal/registry/fallbackSchedule_test.go` 的 `TestThresholdsAreData` 直接改
+`neko/script/fallbackSchedule_test.go` 的 `TestThresholdsAreData` 直接改
 `判定阈值.兜底触发` 证明触发点随数据变化。
 
 **11.2 日程数据层**
@@ -434,7 +434,7 @@ tick3(+60m)：饱食=45  饥饿=55  胃内容=678
 **11.3 顺带修掉一个一直没生效的规则**
 
 `acBreakUrgent`（P8030，「规划紧迫度 ≥ 中断紧迫度 → 中断行动」）**从写下来那天起就是死的**。
-根因在 `internal/compiler/rewrite.go`：
+根因在 `neko/compile/rewrite.go`：
 
 ```go
 if strings.HasPrefix(text, "$.") {
@@ -444,7 +444,7 @@ if strings.HasPrefix(text, "$.") {
 
 条件写成 `$.紧迫度 >= $.判定阈值.中断紧迫度` 时，右侧残留 `$.`，求值解析不到 ⇒ 整个条件恒假。
 修法是单主体条件下 `ReplaceAll`；多主体（`$1`/`$2`）保持原样，它们的引用绑定在笛卡尔积上。
-`internal/compiler/rewriteRightField_test.go` 双向固定（单主体改写、多主体不动）。
+`neko/compile/rewriteRightField_test.go` 双向固定（单主体改写、多主体不动）。
 
 这个 bug 的影响面不止一条规则：任何「左路径 比较 右路径」的写法都会静默失效，而
 写成「左路径 比较 常量」就正常——所以它藏了很久。修好后 `acBreakUrgent` 开始真正生效，
@@ -464,7 +464,7 @@ if strings.HasPrefix(text, "$.") {
       └─ 浴室（房间中央/浴缸/镜子前）
 ```
 
-`internal/bootstrap/fallbackScene.go` 在模板就绪后建它，并把空/悬空的 `位置.场景` 指到默认房间。
+`runtime/bootstrap/fallbackScene.go` 在模板就绪后建它，并把空/悬空的 `位置.场景` 指到默认房间。
 关键细节：**还要链 `Store.OnCreate`**。只在启动时回填的话，之后新建的角色（`entity_create`、
 `@实例` apply）第一个 tick 就在没有场景的状态下解析温度，`场景环境温读取()` 返回 nil。
 `OnCreate` 只有一个槽位且已被事件桥占用，所以这里是**包装**而不是覆盖。
@@ -496,7 +496,7 @@ if strings.HasPrefix(text, "$.") {
 ```
 
 修法是两处都加一条判断：`{` 后面紧跟 `e}` 就是占位符，继续往后扫。
-`internal/neko/placementBrace_test.go` 双向固定（括号内的 `{e}` 保留、真正的动作块 `{e}.x=1` 照常解析）。
+`neko/lang/placementBrace_test.go` 双向固定（括号内的 `{e}` 保留、真正的动作块 `{e}.x=1` 照常解析）。
 
 这个坑值得单列：**条件里只要出现 `{e}` 且不在行首，整条条件就废了**，而且不报错。
 现有脚本没有踩到（那些 `({e}` 都在动作值和函数体里），但这是个等着人踩的陷阱。

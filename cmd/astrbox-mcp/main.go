@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
