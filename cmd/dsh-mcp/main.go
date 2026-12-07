@@ -148,6 +148,30 @@ func run(args []string) int {
 			log.Printf("dsh-mcp: 脚本消息写入会话黑板失败: %v", err)
 		}
 	})
+	// 兜底补全请求升级：15 分钟无人响应时，把请求卡片投递成一个排队回合。
+	// 用 normal 而不是 urgent——urgent 会 steer 掉用户正在进行的对话，
+	// 日常需求不该抢那条通道（真正的急症走 @事件休克 的 urgent 路径）。
+	mcpServer.SetEscalationPublisher(func(entityID, text string) {
+		if contextDriver == nil {
+			return
+		}
+		contextID, ok := contextDriver.ContextForEntity(entityID)
+		if !ok {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), driver.ROUTE_TIMEOUT*4)
+			defer cancel()
+			if _, err := contextDriver.Invoke(ctx, driver.InvokeRequest{
+				ContextID: contextID,
+				Text:      text,
+				Priority:  driver.PRIORITY_NORMAL,
+				Source:    "escalation:" + entityID,
+			}); err != nil {
+				log.Printf("dsh-mcp: 兜底升级投递失败: %v", err)
+			}
+		}()
+	})
 	mcpServer.SetContextDriver(contextDriver)
 	mcpServer.EnableContextTools()
 	controlServer := control.New(runtime, mcpServer, control.Options{Driver: contextDriver, CandidatesTTL: *candidatesTTL})

@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/RuiCat/Neko/internal/config"
 	"github.com/RuiCat/Neko/internal/testutil"
 )
 
@@ -131,8 +132,10 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 
 	var inventory map[string]any
 	callJSON(t, session, "inventory", map[string]any{}, &inventory)
-	if count, _ := inventory["entity_count"].(float64); count < 1 {
-		t.Skip("data/ 无实体（数据层已清空），跳过依赖实体的 e2e 段")
+	// 判据是「有没有**角色**」而不是「有没有实体」：bootstrap 会建兜底房子与
+	// 它的房间，entity_count 恒 ≥ 1，用实体数判断会永远不跳过。
+	if !hasCharacterEntity(inventory) {
+		t.Skip("data/ 无角色实体（数据层已清空），跳过依赖实体的 e2e 段")
 	}
 
 	var stats map[string]any
@@ -316,4 +319,42 @@ func TestHTTPRefusesNonLoopbackWithoutToken(t *testing.T) {
 	if !strings.Contains(string(output), "拒绝在非回环地址") {
 		t.Fatalf("unexpected output: %s", output)
 	}
+}
+
+// hasCharacterEntity reports whether the inventory holds at least one entity
+// that is not part of the fallback house. Rooms and the house itself are
+// infrastructure bootstrap always creates, so they must not count as data.
+func hasCharacterEntity(inventory map[string]any) bool {
+	infrastructure := map[string]bool{"房子": true}
+	for _, raw := range anySlice(inventory["entities"]) {
+		item, _ := raw.(map[string]any)
+		id, _ := item["id"].(string)
+		if id == "" || infrastructure[id] {
+			continue
+		}
+		if _, isRoom := item["type"].(string); isRoom {
+			// 房间以 场景 类型存在；靠 区域/点位 无法区分，用名字白名单兜住。
+			if isFallbackRoom(id) {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// isFallbackRoom reports whether id is one of the bootstrap rooms.
+func isFallbackRoom(id string) bool {
+	for _, room := range config.Current().FallbackRooms {
+		if room.Name == id {
+			return true
+		}
+	}
+	return false
+}
+
+// anySlice normalises a decoded JSON array.
+func anySlice(value any) []any {
+	items, _ := value.([]any)
+	return items
 }

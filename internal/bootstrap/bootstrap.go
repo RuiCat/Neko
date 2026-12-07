@@ -167,6 +167,10 @@ func New(options Options) (*Runtime, error) {
 		log.Printf("astrbox: 已加载修复规则 %d 条", len(repairRules))
 	}
 
+	// 兜底房子：模板就绪后立刻建房子+房间并回填位置，之后所有实体都有
+	// 可解析的场景（否则场景温度解析失败会顺着代谢链一路失败）。
+	ensureFallbackHouse(store)
+
 	journalDir := filepath.Join(options.DataDir, "journal")
 	sequence := hardstate.NewSequence()
 	if maxSeq, err := journal.MaxSequence(journalDir, time.Now()); err != nil {
