@@ -370,7 +370,8 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	})
 	// 表情库在共享文件夹下的子目录；配置里能改名（多套表情库时用）。
 	server.SetEmoteSubdir(r.EmoteSubdir)
-	server.SetEmotesEnabled(r.EmotesEnabled && r.Embedding != nil)
+	server.SetEmotesEnabled(r.EmotesEnabled)
+	server.SetEmbedding(r.Embedding)
 
 	// 表情检索用注入的 embedding 客户端；没配置时不建，emote_find 会明确报错。
 	if r.Embedding != nil {
@@ -398,7 +399,6 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	server.SetOpsDeps(ops.Deps{
 		Store: r.Store, Machine: r.Machine, Experts: r.Experts, DataDir: r.DataDir,
 	})
-	server.SetEmoteClient(emote.NewClient(emote.Config{Dir: r.EmoteDir}))
 	// 调用链在装配处组合：认证把请求头变成 Principal，作用域把 Principal
 	// 变成「这次调用能看哪个库」，最后才进工具。
 	// 两段都是中间件，业务代码注册；框架本身不认识实体与存储。

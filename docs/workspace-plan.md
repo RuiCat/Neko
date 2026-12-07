@@ -226,3 +226,83 @@ emote_find 的 fail(...)                     ← 直接进工具结果
 所有工具失败都走 `fail(...)`，它设 `IsError=true` 并附明确原因。
 早期版本只返回带 ❌ 的文本、不设 `IsError`，客户端分不清「失败」和
 「正常返回了一句话」——模型会把 ❌ 那句当结论继续往下走。
+
+## emote_rebuild：唯一绕过 vfs 的工具
+
+### 它做什么
+
+```
+emote_index.json 里的 desc  →  逐条调 embedding API  →  KMeans 聚类  →  vec_db.npz + vec_db.json
+```
+
+有了向量库，`emote_find` 才能做语义检索：
+
+```
+"笑眯眯"  →  happy.png（desc 里没有「笑眯眯」，靠向量匹配）
+"伤心"    →  sad.png
+```
+
+没建向量库时只有关键词层，语义查询会明确报「向量库还没建」。
+
+### 为什么它是例外
+
+`RunBuild` 要写 `.npz`（numpy 的 zip 二进制），而 `vfs.FS` 只有 `[]byte`
+接口，`emote` 包的读代码也用 `os.Open` 直接解析。为了一个二进制格式
+改造 8 处文件操作不划算，所以承认这条例外——但把它锁死：
+
+```go
+// emoteDirOnDisk：把路径交给 RunBuild 之前必须证明它在共享区内
+if resolved != root && !strings.HasPrefix(resolved, root+os.PathSeparator) {
+    return "", fmt.Errorf("表情库路径 %s 不在共享区 %s 内，拒绝写入", resolved, root)
+}
+if filepath.IsAbs(subdir) {
+    return "", fmt.Errorf("表情库子目录 %q 不能是绝对路径", subdir)
+}
+```
+
+绝对路径单独拒绝：`filepath.Join` 会把它当相对段拼进去，结果虽然落在共享区
+内，但那不是调用方想表达的东西——静默改写比报错更容易踩坑。
+
+### 超时保护
+
+```go
+const REBUILD_MAX_ENTRIES = 500
+```
+
+不是技术限制，是**超时保护**：MCP 调用有超时，每条要一次 embedding 请求。
+按 4 并发、每条 200ms 估算，500 条约 25 秒。超过就报错让人分批，
+比超时后不知道做到哪一步好。
+
+### 增量：已有的向量会跳过
+
+`BuildReport.Skipped` 就是这个数。只加了一张新图时，重建只算那一张——
+省钱也省时间。
+
+**但反过来要小心**：换了 embedding 模型时，旧向量不会自动作废。
+`embedding.dim` 配了的话会在启动时发现维度不符并拒绝；
+没配的话只能靠人记得「换模型要清 vec_db」。
+
+### 成本
+
+N 张表情 = N 次 embedding 调用。一条 desc 约 10-20 token，
+`text-embedding-3-small` 约 $0.02/百万 token——**一万张也就几分钱**。
+
+### 实测（假 embedding 服务）
+
+```
+emote_add × 2              happy.png / sad.png
+emote_rebuild dry_run      entries=2, embedded=0（只报告）
+emote_rebuild              embedded=2, rows=2, dim=8, clusters=2, skipped=0
+emote_stats                vectorized=2, needs_rebuild=false
+emote_find "笑眯眯"        → happy.png，score=0.9，intent_bonus=0.8
+emote_find "伤心"          → sad.png，score=0.9，intent_bonus=0.8
+```
+
+两个查询的字面关键词都不在描述里，靠向量命中——语义检索真的通了。
+
+### 踩到的一个坑
+
+`bootstrap` 里有两处 `SetEmoteClient`，第二处无条件覆盖第一处，
+把注入的 `EmbedClient` 丢了。结果 `emote_find` 走到兜底路径
+（`127.0.0.1:11434`）并拼出 `.../embeddings/embeddings` 两个斜杠。
+已删掉重复赋值。

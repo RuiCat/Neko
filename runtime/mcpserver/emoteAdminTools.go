@@ -42,6 +42,7 @@ func (s *Server) addEmoteAdminTools(server *sdk.Server) {
 	s.addEmoteAdd(server)
 	s.addEmoteRemove(server)
 	s.addEmoteStats(server)
+	s.addEmoteRebuildTool(server)
 }
 
 func (s *Server) addEmoteList(server *sdk.Server) {
