@@ -12,6 +12,8 @@ import (
 type Hub struct {
 	mu         sync.RWMutex
 	provider   Provider
+	policy     PartitionPolicy
+	helloExtra map[string]any
 	version    string
 	partitions map[string]*partition
 }
@@ -31,6 +33,24 @@ func NewHub(provider Provider, version string) *Hub {
 		version:    version,
 		partitions: map[string]*partition{},
 	}
+}
+
+// SetPolicy 安装分区订阅策略。nil 表示不限制（单机面板模式）。
+func (h *Hub) SetPolicy(policy PartitionPolicy) {
+	h.mu.Lock()
+	h.policy = policy
+	h.mu.Unlock()
+}
+
+// allow 用当前策略判定一次订阅。调用方自己要保证 principal 正确。
+func (h *Hub) allow(principal, target string) error {
+	h.mu.RLock()
+	policy := h.policy
+	h.mu.RUnlock()
+	if policy == nil {
+		return nil
+	}
+	return policy.Allow(principal, target)
 }
 
 // SetProvider 替换快照来源（业务在装配后期才拿到 store 时用）。
@@ -129,6 +149,33 @@ func (h *Hub) Publish(partitionName, topic string, payload any) {
 	}
 }
 
+// PublishTyped 用「以 topic 为帧类型」的形式推一条事件。
+//
+// 与 Publish 的差别只在帧形状：Publish 产生 {"type":"event","topic":...}，
+// PublishTyped 产生 {"type":"<topic>", ...fields}。业务按客户端期望选。
+func (h *Hub) PublishTyped(partitionName, topic string, event TypedEvent) {
+	state := h.lookup(partitionName)
+	if state == nil {
+		return
+	}
+	state.mu.RLock()
+	clients := make([]*Client, 0, len(state.clients))
+	for client := range state.clients {
+		clients = append(clients, client)
+	}
+	state.mu.RUnlock()
+
+	state.mu.Lock()
+	state.latest[topic] = event
+	state.mu.Unlock()
+
+	for _, client := range clients {
+		if client.wantsTopic(topic) {
+			client.push(typedFrame(0, event))
+		}
+	}
+}
+
 // Latest 返回某分区某 topic 的最近一次事件（mode=delta 的对齐点）。
 func (h *Hub) Latest(partitionName, topic string) (any, bool) {
 	state := h.lookup(partitionName)
@@ -142,14 +189,28 @@ func (h *Hub) Latest(partitionName, topic string) (any, bool) {
 }
 
 // snapshot 取一份全量，失败时返回 error 交给调用方降级。
-func (h *Hub) snapshot(partitionName string) (any, error) {
+func (h *Hub) snapshot(partitionName string, topics []string) (Snapshot, error) {
 	h.mu.RLock()
 	provider := h.provider
 	h.mu.RUnlock()
 	if provider == nil {
-		return nil, nil
+		return Snapshot{}, nil
 	}
-	return provider.Snapshot(partitionName)
+	return provider.Snapshot(partitionName, topics)
+}
+
+// SetHelloExtra 让业务往 hello 帧里补字段（如 readOnly）。nil 表示不补。
+func (h *Hub) SetHelloExtra(extra map[string]any) {
+	h.mu.Lock()
+	h.helloExtra = extra
+	h.mu.Unlock()
+}
+
+// helloExtras 读取 hello 附加字段。
+func (h *Hub) helloExtras() map[string]any {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.helloExtra
 }
 
 // CloseAll 关闭所有连接（停机用）。

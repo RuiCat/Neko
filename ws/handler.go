@@ -25,6 +25,8 @@ type Handshake struct {
 	Topics []string
 	// Paths 是默认的字段前缀过滤。
 	Paths []string
+	// Subprotocol 是握手成功后要回显的子协议（浏览器只能靠它传凭据）。
+	Subprotocol string
 }
 
 // Serve 完成握手并服务这一条连接直到断开。
@@ -60,11 +62,16 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, handshake Handshake)
 	if mode == "" {
 		mode = ModeBoth
 	}
-	conn, err := websocket.Accept(w, r, nil)
+	options := &websocket.AcceptOptions{}
+	if handshake.Subprotocol != "" {
+		options.Subprotocols = []string{handshake.Subprotocol}
+	}
+	conn, err := websocket.Accept(w, r, options)
 	if err != nil {
 		return
 	}
 	client := newClient(h, conn, partition, mode, handshake.Topics, handshake.Paths)
+	client.setPrincipal(partition)
 	client.Run(r.Context())
 }
 

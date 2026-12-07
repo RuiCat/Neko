@@ -230,10 +230,50 @@ hub.Publish("猫猫", "state", deltaPayload)   // 只推给订阅了 猫猫 的�
 用「不连 socket 的 fake client」测 hub：分区的正确性是纯数据结构问题，
 开真连接只会让断言更难写。
 
-### 10.6 尚未做的
+### 10.6 三项收尾（2026-12-07 续）
 
-- `runtime/monitor/ws` 还在用自己那套，没改成 `ws` 库的消费者。
-  两条推送实现暂时并存。
-- 推送侧的 Principal 过滤还没接（`X-Neko-Entity` 已用于分区名，但
-  「订阅别人」这件事本身没有拦）。
-- Observation v2 的 delta 流还没接进来：现在只有 `hub.Publish` 手动调用。
+**① 清理：`runtime/monitor/ws` 已删除（585 行）**
+
+monitor 改当 `ws` 库的消费者：
+
+| 归 `ws` 库 | 归 monitor |
+|---|---|
+| 连接、seq、队列、背压、重快照 | 快照内容（`provider.go`） |
+| 帧序列化与顺序 | topic 的语义（state/diagnostics/tick/log） |
+| 分区与订阅授权 | token 从哪来 |
+| 握手 | 面板的 URL 参数解析 |
+
+帧格式完全不变——面板与前端 JS 一行没改。
+
+**② 隔离：分区订阅授权**
+
+握手绑定的分区就是这条连接的「身份」。订阅别的分区要过 `PartitionPolicy`：
+
+```go
+hub.SetPolicy(nekows.PartitionPolicyFunc(nekows.SelfOnly))   // 只能看自己
+```
+
+没有它的话，Header 约束只在读工具上成立：连接绑了猫猫，发一帧
+`subscribe{partition:梦梦}` 就能收别人的变更。
+
+`SelfOnly` 是最严的；需要共享分区（场景）时自己写一个策略放行即可。
+4 个用例固定：跨分区拒绝、自己放行、不装策略不限、共享分区放行。
+
+**③ Observation v2 接入**
+
+`mcpserver.SetObservationSink` 把观察事件交给下游；monitor 把它转成
+`observation` 裸帧推给对应分区与聚合分区。
+
+按 tier 过滤：`TierNoise` 的路径（代谢、循环、器官…）不推——否则一个 tick
+会推上千条无意义数值。这份分级本来就在 `observation.json` 里，直接复用。
+
+**与字段 listener 的关系**：两者都推 `state` topic。listener 是「每次写都触发」，
+观察事件是「该 tick 的净变化」。前者更实时、后者更准，先并存；将来若发现重复
+可以把 listener 退成只用于 tick 内的即时反馈。
+
+### 10.7 顺带修的两个实现缺陷
+
+- **子协议没回显**：浏览器靠 `Sec-WebSocket-Protocol` 传凭据，握手必须原样回显，
+  否则浏览器认为握手失败。`Handshake.Subprotocol` 补上。
+- **死锁**：`sendInitial` 持有 `c.mu` 却调用了会再加锁的 `topicList()`。
+  Go 的 Mutex 不可重入，测试直接挂死 40 秒。拆出 `topicListLocked`。

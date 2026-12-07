@@ -92,6 +92,9 @@ type Server struct {
 	// middleware is registered by the assembly layer (auth, scope, audit...).
 	// Applied in registration order when the SDK server is built.
 	middleware []nekomcp.Middleware
+	// observationSink receives every observation event for realtime push.
+	// nil means nobody is listening (pure MCP deployment).
+	observationSink func(entityID string, events []observation.Event)
 }
 
 // New builds an MCP server over an initialized store, engine and registry.

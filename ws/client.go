@@ -23,13 +23,15 @@ type Client struct {
 	hub  *Hub
 	conn *websocket.Conn
 
-	mu       sync.Mutex
-	seq      uint64
-	partName string
-	mode     SubscribeMode
-	paths    []string
-	out      chan []byte
-	resync   chan struct{}
+	mu  sync.Mutex
+	seq uint64
+	// principal 是握手时绑定的分区：这条连接「是谁」。订阅别的分区要过策略。
+	principal string
+	partName  string
+	mode      SubscribeMode
+	paths     []string
+	out       chan []byte
+	resync    chan struct{}
 	// topics 为空表示收全部 topic。
 	topics map[string]bool
 }
@@ -47,6 +49,21 @@ func newClient(hub *Hub, conn *websocket.Conn, partName string, mode SubscribeMo
 		}
 	}
 	return client
+}
+
+// setPartition 记录当前分区名（attach 时调用）。
+// setPrincipal 记录握手绑定的分区（身份）。
+func (c *Client) setPrincipal(name string) {
+	c.mu.Lock()
+	c.principal = name
+	c.mu.Unlock()
+}
+
+// principalPartition 返回握手绑定的分区。
+func (c *Client) principalPartition() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.principal
 }
 
 // setPartition 记录当前分区名（attach 时调用）。
@@ -90,7 +107,7 @@ func (c *Client) acceptsPath(path string) bool {
 func (c *Client) sendInitial(state *partition) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.pushLocked(helloFrame(0, c.hub.version, time.Now()))
+	c.pushLocked(helloFrame(0, c.hub.version, c.hub.helloExtras(), time.Now()))
 	if c.mode.wantsSnapshot() {
 		c.enqueueSnapshotLocked()
 	}
@@ -108,18 +125,50 @@ func (c *Client) sendInitial(state *partition) {
 // enqueueSnapshotLocked 取一份全量并排队。失败时发 error 帧但不关连接：
 // 一次取数失败不该打断别人的面板。
 func (c *Client) enqueueSnapshotLocked() {
-	data, err := c.hub.snapshot(c.partName)
+	// 注意：调用方已持有 c.mu，这里不能走会再取锁的 topicList。
+	snapshot, err := c.hub.snapshot(c.partName, c.topicListLocked())
 	c.seq++
 	if err != nil {
 		raw, _ := json.Marshal(errorFrame(c.seq, "snapshot_failed", err.Error()))
 		c.enqueueRawLocked(raw)
 		return
 	}
-	raw, marshalErr := json.Marshal(snapshotFrame(c.seq, c.partName, data))
-	if marshalErr != nil {
-		return
+	// 每个 topic 一帧：客户端因此能按 topic 局部更新，不必整屏重画。
+	// 顺序遵循订阅列表，客户端按自己声明的顺序拿到快照。
+	for _, topic := range mergedTopicOrder(c.topicListLocked(), snapshot) {
+		data, hasData := snapshot.Topics[topic]
+		if failure, failed := snapshot.Errors[topic]; failed {
+			c.seq++
+			raw, _ := json.Marshal(errorFrame(c.seq, "snapshot_failed", topic+": "+failure.Error()))
+			c.enqueueRawLocked(raw)
+			continue
+		}
+		if !hasData {
+			continue
+		}
+		c.seq++
+		raw, marshalErr := json.Marshal(snapshotFrame(c.seq, c.partName, topic, data))
+		if marshalErr != nil {
+			continue
+		}
+		c.enqueueRawLocked(raw)
 	}
-	c.enqueueRawLocked(raw)
+}
+
+// topicList 返回订阅的 topic 名（空表示全收）。
+func (c *Client) topicList() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.topicListLocked()
+}
+
+// topicListLocked 是 topicList 的不加锁版本；调用方须持 c.mu。
+func (c *Client) topicListLocked() []string {
+	out := make([]string, 0, len(c.topics))
+	for topic := range c.topics {
+		out = append(out, topic)
+	}
+	return out
 }
 
 // push 排队一帧（外部调用，自行加锁）。
@@ -248,12 +297,27 @@ func (c *Client) applySubscribe(request SubscribeRequest) {
 		c.paths = append([]string(nil), request.Paths...)
 		c.mu.Unlock()
 	}
+	if len(request.Topics) > 0 {
+		c.mu.Lock()
+		c.topics = map[string]bool{}
+		for _, topic := range request.Topics {
+			if trimmed := strings.TrimSpace(topic); trimmed != "" {
+				c.topics[trimmed] = true
+			}
+		}
+		c.mu.Unlock()
+	}
 
 	// 换分区：先摘旧的，再挂新的。
 	c.mu.Lock()
 	previous := c.partName
 	c.mu.Unlock()
 	if previous != target {
+		// 换分区要过策略：否则绑定猫猫的连接订阅一下梦梦就能收别人的变更。
+		if err := c.hub.allow(c.principalPartition(), target); err != nil {
+			c.push(errorFrame(0, "forbidden", err.Error()))
+			return
+		}
 		c.hub.detach(c, previous)
 		c.hub.attach(c, target)
 		return
@@ -305,3 +369,26 @@ func (c *Client) Run(ctx context.Context) {
 
 // closeNow 停机时强关。
 func (c *Client) closeNow() { _ = c.conn.CloseNow() }
+
+// mergedTopicOrder 先按订阅列表顺序，再补 provider 额外给出的 topic。
+//
+// 订阅顺序就是客户端的期望顺序：它先要 state 就先给 state。provider 多给的
+// topic（业务主动补充的）排后面，按名字排序保证稳定。
+func mergedTopicOrder(preferred []string, snapshot Snapshot) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(preferred)+len(snapshot.Topics))
+	for _, topic := range preferred {
+		if _, hasData := snapshot.Topics[topic]; hasData || snapshot.Errors[topic] != nil {
+			seen[topic] = true
+			out = append(out, topic)
+		}
+	}
+	rest := make([]string, 0, len(snapshot.Topics))
+	for topic := range snapshot.Topics {
+		if !seen[topic] {
+			rest = append(rest, topic)
+		}
+	}
+	sortStrings(rest)
+	return append(out, rest...)
+}
