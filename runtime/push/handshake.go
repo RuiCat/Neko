@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	nekomcp "github.com/RuiCat/Neko/mcp"
 	nekows "github.com/RuiCat/Neko/ws"
 )
 
@@ -33,10 +34,16 @@ func TokenFromRequest(r *http.Request, prefix string) (token, protocol string) {
 
 // handshake 组装一次握手。
 func (p *Pusher) handshake(token string, r *http.Request) nekows.Handshake {
+	// 分区可以走 query（URL 能安全承载中文）或 header（只允许 ASCII，
+	// 中文 id 必须用别名或百分号编码）。
 	partition := strings.TrimSpace(r.URL.Query().Get("partition"))
 	if partition == "" {
-		partition = strings.TrimSpace(r.Header.Get(nekows.HeaderPartition))
+		partition = strings.TrimSpace(r.URL.Query().Get("entity"))
 	}
+	if partition == "" {
+		partition = nekomcp.DecodeHeaderValue(r.Header.Get(nekows.HeaderPartition))
+	}
+	partition = p.entityResolver(partition)
 	if partition == "" {
 		partition = PartitionAll
 	}

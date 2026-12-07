@@ -21,6 +21,14 @@ type Config struct {
 	DefaultStateSubgroup string `json:"default_state_subgroup"`
 	// HttpToken protects the HTTP transport (empty = no auth).
 	HttpToken string `json:"http_token"`
+	// EntityAliases 把 ASCII 别名映射到真实实体 id。
+	//
+	// 存在的理由很实际：HTTP 头值只允许 ASCII，而实体 id 是中文
+	// （角色:猫猫）。手机/Android 客户端（OkHttp）在构造请求时就会拒绝
+	// 非 ASCII 头值，所以必须给中文实体一个 ASCII 入口。
+	//
+	//	{"maomao": "角色:猫猫", "world": "世界"}
+	EntityAliases map[string]string `json:"entity_aliases"`
 	// Principals 把一把 key 映射成它能做什么。
 	//
 	// 空表示「不分权」：带了 http_token 的连接拿到全部组与并集视图。
@@ -291,6 +299,18 @@ type PrincipalRule struct {
 	// Scopes 是允许的工具组（engine / script / persona / pipeline / host）。
 	// 空表示全部允许。
 	Scopes []string `json:"scopes"`
+}
+
+// ResolveEntity 把别名还原成真实实体 id；不是别名就原样返回。
+func (c Config) ResolveEntity(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if target, ok := c.EntityAliases[name]; ok {
+		return target
+	}
+	return name
 }
 
 // HasAuth 报告是否配置了任何凭据（单 token 或 principals 表）。

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
 	"github.com/RuiCat/Neko/runtime/mcpserver"
 	nekows "github.com/RuiCat/Neko/ws"
@@ -64,6 +65,16 @@ func (p *Pusher) LatestTickPayload() (map[string]any, bool) {
 	p.latestMu.RLock()
 	defer p.latestMu.RUnlock()
 	return p.latestTick, p.hasTick
+}
+
+// entityResolver 把 ASCII 别名还原成真实实体 id。
+//
+// 运行时没有配置时原样返回：别名是可选糖，不该成为必需依赖。
+func (p *Pusher) entityResolver(name string) string {
+	if name == "" {
+		return ""
+	}
+	return config.Current().ResolveEntity(name)
 }
 
 // subprotocolPrefix 返回配置的前缀或默认值。

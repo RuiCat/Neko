@@ -16,6 +16,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -105,12 +106,33 @@ func AuthMiddleware(resolver Resolver) sdk.Middleware {
 	}
 }
 
+// DecodeHeaderValue 把百分号编码的头值还原成可读文本。
+//
+// HTTP 头值只允许 ASCII（RFC 7230 的 field-value），而本项目的实体 id 是中文
+// （角色:猫猫）。客户端有两种办法把中文放进头里：
+//
+//	百分号编码   X-Neko-Entity: %E8%A7%92%E8%89%B2%3A%E7%8C%AB%E7%8C%AB
+//	用 ASCII 别名 X-Neko-Entity: maomao
+//
+// 这个函数处理第一种。解码失败就原样返回——宁可让后续的「找不到实体」报错，
+// 也不要在这一层把请求打死。
+func DecodeHeaderValue(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.Contains(raw, "%") {
+		return raw
+	}
+	if decoded, err := url.PathUnescape(raw); err == nil {
+		return strings.TrimSpace(decoded)
+	}
+	return raw
+}
+
 // HeaderPrincipal is the default resolver: it reads the two headers verbatim and
 // trusts them. 只适合单机或已由外层代理鉴权的部署——它不做任何校验。
 func HeaderPrincipal(_ context.Context, header http.Header) (Principal, error) {
 	return Principal{
 		Peer:   strings.TrimSpace(header.Get(HeaderKey)),
-		Entity: strings.TrimSpace(header.Get(HeaderEntity)),
+		Entity: DecodeHeaderValue(header.Get(HeaderEntity)),
 	}, nil
 }
 
