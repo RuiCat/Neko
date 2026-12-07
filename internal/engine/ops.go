@@ -62,7 +62,14 @@ func (m *StateMachine) applyOp(ent *entity.Entity, op Op, resolver ValueResolver
 		}
 	}
 
-	value := m.resolveOpValue(op.Value, ent, target, resolver)
+	value, valueErr := m.resolveOpValue(op.Value, ent, target, resolver)
+	if valueErr != nil {
+		// 函数求值失败时**不写**：把 "函数()" 当字面量写进数值字段会污染它，
+		// 之后所有读该字段的规则都会跟着失败（体温→体力→…整条代谢级联）。
+		// 跳过写入后字段保留上一次的正确值，失败原因进 TickResult.Errors。
+		m.recordOpFailure(op, valueErr)
+		return nil
+	}
 
 	switch op.Op {
 	case "set", "":
@@ -138,15 +145,26 @@ func sortedBindingKeys(bindings map[int]*entity.Entity) []int {
 	return keys
 }
 
+// errOpCallFailed marks an action value whose function call failed. The caller
+// skips the whole operation rather than writing the call text.
+type errOpCallFailed struct{ cause error }
+
+func (e *errOpCallFailed) Error() string { return e.cause.Error() }
+
 // resolveOpValue evaluates concat expressions, $ path references and &{field}
-// placeholders; anything unresolvable stays a literal.
-func (m *StateMachine) resolveOpValue(value any, ent, target *entity.Entity, resolver ValueResolver) any {
+// placeholders; anything unresolvable stays a literal. A failed function call is
+// the one exception: it returns an error so the caller can skip the write.
+func (m *StateMachine) resolveOpValue(value any, ent, target *entity.Entity, resolver ValueResolver) (any, error) {
 	text, ok := value.(string)
 	if !ok {
-		return value
+		return value, nil
 	}
 	if isFunctionCall(text) {
-		if resolved, handled := m.evaluateFuncCall(text, resolver, ent); handled {
+		resolved, handled, err := m.evaluateFuncCallStrict(text, resolver, ent)
+		if err != nil {
+			return nil, &errOpCallFailed{cause: err}
+		}
+		if handled {
 			value = resolved
 			if resolvedText, ok := resolved.(string); ok {
 				text = resolvedText
@@ -168,7 +186,32 @@ func (m *StateMachine) resolveOpValue(value any, ent, target *entity.Entity, res
 	if strings.Contains(text, "&{") {
 		value = m.replacePlaceholders(text, target)
 	}
-	return value
+	return value, nil
+}
+
+// MAX_OP_FAILURE_NOTES bounds how many failure lines one tick records, so a
+// first tick against a half-configured entity cannot flood the result.
+const MAX_OP_FAILURE_NOTES = 8
+
+// recordOpFailure appends one action-value failure to the current tick result,
+// deduplicated by rule+path. Failures used to be silent literals; making them
+// visible is what lets an author notice a missing field instead of watching the
+// value freeze at the call text.
+func (m *StateMachine) recordOpFailure(op Op, err error) {
+	result := m.tickResult
+	if result == nil {
+		return
+	}
+	message := fmt.Sprintf("规则 '%s' 的动作 %s 求值失败，已跳过该写入: %v", m.currentRule, op.Path, err)
+	for _, existing := range result.Errors {
+		if existing == message {
+			return
+		}
+	}
+	if len(result.Errors) >= MAX_OP_FAILURE_NOTES {
+		return
+	}
+	result.Errors = append(result.Errors, message)
 }
 
 // resolveDollarValue resolves "$..." / "{e}..." action-value references against

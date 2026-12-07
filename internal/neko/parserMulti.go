@@ -332,6 +332,11 @@ func parseMultiIf(body string, subjects []Subject, pos Pos) []RuleDef {
 		j := i
 		for j < n {
 			if rs[j] == '{' {
+				// `{e}` 是本体占位符，永远不是动作块起点（与 findActionBrace 同规则）。
+				if j+2 < n && rs[j+1] == 'e' && rs[j+2] == '}' {
+					j += 3
+					continue
+				}
 				before := strings.TrimSpace(string(rs[i:j]))
 				if before == "" || strings.HasSuffix(before, " in") || before == "in" {
 					closeIn := findBalanced(content, j, '{', '}')

@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -34,13 +35,22 @@ func (m *StateMachine) currentFuncCaller() FuncCaller {
 // handled is false when the text is not a call or no caller is installed, so
 // callers keep the legacy literal/path behaviour.
 func (m *StateMachine) evaluateFuncCall(text string, resolver ValueResolver, current *entity.Entity) (any, bool) {
+	value, handled, _ := m.evaluateFuncCallStrict(text, resolver, current)
+	return value, handled
+}
+
+// evaluateFuncCallStrict is evaluateFuncCall plus the failure reason. Action
+// values use it so a broken call skips the write instead of storing the call
+// text: writing "代谢体温下一步()" into a numeric field poisons it, and every
+// later read of that field fails too.
+func (m *StateMachine) evaluateFuncCallStrict(text string, resolver ValueResolver, current *entity.Entity) (any, bool, error) {
 	caller := m.currentFuncCaller()
 	if caller == nil || !isFunctionCall(text) {
-		return nil, false
+		return nil, false, nil
 	}
 	name, rawArgs, ok := splitCallExpression(strings.TrimSpace(text))
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 	args := make([]any, 0, len(rawArgs))
 	for _, raw := range rawArgs {
@@ -48,9 +58,9 @@ func (m *StateMachine) evaluateFuncCall(text string, resolver ValueResolver, cur
 	}
 	value, err := caller.Call(name, args, current)
 	if err != nil {
-		return nil, false
+		return nil, false, fmt.Errorf("%s: %w", name, err)
 	}
-	return value, true
+	return value, true, nil
 }
 
 // splitCallExpression splits "函数名(a, b)" into its name and raw arguments.
