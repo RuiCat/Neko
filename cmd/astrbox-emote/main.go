@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RuiCat/Neko/internal/emote"
+	"github.com/RuiCat/Neko/runtime/emote"
 )
 
 // EXIT_OK and friends follow the repository's CLI convention.

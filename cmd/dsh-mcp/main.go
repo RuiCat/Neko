@@ -19,14 +19,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
-	"github.com/RuiCat/Neko/internal/config"
-	"github.com/RuiCat/Neko/internal/control"
-	"github.com/RuiCat/Neko/internal/driver"
-	"github.com/RuiCat/Neko/internal/events"
-	"github.com/RuiCat/Neko/internal/monitor"
-	"github.com/RuiCat/Neko/internal/monitor/auth"
-	"github.com/RuiCat/Neko/internal/sessionboard"
+	"github.com/RuiCat/Neko/config"
+	"github.com/RuiCat/Neko/neko/events"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
+	"github.com/RuiCat/Neko/runtime/control"
+	"github.com/RuiCat/Neko/runtime/driver"
+	"github.com/RuiCat/Neko/runtime/monitor"
+	"github.com/RuiCat/Neko/runtime/monitor/auth"
+	"github.com/RuiCat/Neko/store/sessionboard"
 )
 
 // version is injected with -ldflags "-X main.version=<git short HEAD>".

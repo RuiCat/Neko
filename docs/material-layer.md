@@ -85,7 +85,7 @@
 ## 4. 引擎约束（写新物品/交互规则前必读）
 
 1. **多主体规则头用全角逗号** `，`：`@规则[$1[交互内核]，$2[素材]]`。ASCII `,` 会被当成类型名的一部分
-   （`internal/neko/parserRule.go:71` 只按 `，` 切分），编译出的 subjects 会变成一条错误选择器。
+   （`neko/lang/parserRule.go:71` 只按 `，` 切分），编译出的 subjects 会变成一条错误选择器。
 2. **多主体条件不要用括号分组的 `∨`**：`(A ∨ B)` 在多主体条件下不成立；需要「二选一」就拆成两条规则
    （本层用 `ixInspect` / `ixInspectScene` 示范）。
 3. **动作块用条件花括号形式**：`条件 { 动作行 }`，每行一个动作。`动作:` 键的续行会被拼成一段文本，
@@ -97,7 +97,7 @@
 ## 5. 数据层迁移
 
 `素材` 模板从 6 个字段扩到 12 个字段、并新增 5 个内核与类型；`交互内核` 也加进了 `@实体 角色基础` 组合。
-注册表对已注册模板的**父列表变更会拒绝**（`internal/registry/templateGuard.go`），所以升级后必须重置派生数据：
+注册表对已注册模板的**父列表变更会拒绝**（`neko/script/templateGuard.go`），所以升级后必须重置派生数据：
 
 ```bash
 rm -rf ~/.dsh-neko/Neko/data/templates ~/.dsh-neko/Neko/data/scripts.json

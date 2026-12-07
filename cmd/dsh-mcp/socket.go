@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RuiCat/Neko/internal/control"
+	"github.com/RuiCat/Neko/runtime/control"
 )
 
 const (

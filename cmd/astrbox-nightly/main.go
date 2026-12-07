@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/RuiCat/Neko/internal/candidates"
-	"github.com/RuiCat/Neko/internal/nightly"
-	"github.com/RuiCat/Neko/internal/repair"
+	"github.com/RuiCat/Neko/pipeline/candidates"
+	"github.com/RuiCat/Neko/pipeline/nightly"
+	"github.com/RuiCat/Neko/pipeline/repair"
 )
 
 func main() {

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
-	"github.com/RuiCat/Neko/internal/entity"
+	"github.com/RuiCat/Neko/neko/entity"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
 )
 
 func TestSplitInstanceName(t *testing.T) {

@@ -29,12 +29,12 @@
 |---|---|---|
 | `plugins/dsh-astrbox/lib/prompt.mjs` 快照/补偿渲染 | `paths` 白名单拉全量状态 | 删除，由 v2 Renderer 取代 |
 | `blackboardText.mjs` 订阅文本 | 全量变化、无过滤 | 删除，由 v2 Renderer 取代 |
-| `internal/eventboard` | 每实体变更板 | 由 `internal/observation` 取代 |
-| `internal/sessionboard` 推送部分 | 会话板游标/订阅 | 面板保留只读视图；推送由 v2 统一 scope |
+| `internal/eventboard` | 每实体变更板 | 由 `neko/observation` 取代 |
+| `store/sessionboard` 推送部分 | 会话板游标/订阅 | 面板保留只读视图；推送由 v2 统一 scope |
 | `plugins/.../dialogFeed` | 对话摘要推送 | 归入 Narrative Sink（同一条消息附带，不再是独立链路） |
 | `config.paths/personaPaths/subscription*` | 43 个键混在一起 | 由 `observation.json` 单一策略文件取代 |
 
-保留：引擎的写监听钩子（`internal/engine` 的 `attachWriteListeners` / `TickResult.Writes`，作为 v2 的原始数据源）、控制面 socket、补偿包内容、面板只读路由。
+保留：引擎的写监听钩子（`neko/engine` 的 `attachWriteListeners` / `TickResult.Writes`，作为 v2 的原始数据源）、控制面 socket、补偿包内容、面板只读路由。
 
 ## 3. 新概念模型
 
@@ -72,7 +72,7 @@ pre-step 卡不再读 `paths`：它是对 Stream 的**当前值投影**（最近
 
 ## 5. 存储与接口
 
-### 5.1 引擎侧（新包 `internal/observation`）
+### 5.1 引擎侧（新包 `neko/observation`）
 
 ```go
 type Event struct {
@@ -107,7 +107,7 @@ GET /v2/observations/streams?entity=猫                    # 该实体关联 sco
 ```
 
 `/blackboard` 已删除；面板路由 `/astrbox/blackboard` 保留路径与响应形状，改由 v2 供数。
-`/boards*` 属于会话黑板（`internal/sessionboard`），本次不动。
+`/boards*` 属于会话黑板（`store/sessionboard`），本次不动。
 
 ## 6. 过滤与预算算法
 
@@ -166,7 +166,7 @@ budget: { maxItems: 12, maxChars: 1200, coalesceMs: 60000 }
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | P0 | 冻结本设计 + 策略文件示例 | 评审通过 |
-| P1 | 新包 `internal/observation`（事件/流/折叠/游标）+ 单测 + `/v2/observations` | 引擎测试全绿；回放一致 |
+| P1 | 新包 `neko/observation`（事件/流/折叠/游标）+ 单测 + `/v2/observations` | 引擎测试全绿；回放一致 |
 | P2 | 新渲染器 `lib/observationRender.mjs` + 策略加载 + 单测 | golden：给定事件流输出稳定 |
 | P3 | **shadow 双跑**：新链路只记录不注入，对比旧推送输出 | 差异清单（预期：噪声更少） |
 | P4 | 切换：pre-step / 主推送 / 子会话改走 v2；旧键映射一个版本 | 真实会话验证；预算达标 |

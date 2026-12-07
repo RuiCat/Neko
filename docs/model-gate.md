@@ -1,6 +1,6 @@
 # 门控模型（gate-mlp）接入说明
 
-门控（`internal/gate`）决定每轮激活哪 2–3 个专家。v1 是确定性规则门控 `RuleGate`；
+门控（`persona/gate`）决定每轮激活哪 2–3 个专家。v1 是确定性规则门控 `RuleGate`；
 训练好的 MLP 通过**同一条 `Gate` 接口**替换规则门控，业务代码零改动。
 
 ## 数据流
@@ -15,12 +15,12 @@
 ```
 
 - 权重格式契约：算法导论仓库 `docs/mlp-format.md`（`formatVersion=1`）。
-- Neko 侧消费端：`internal/learn/mlp`（加载/校验/前向/softmax，纯推理）。
+- Neko 侧消费端：`persona/learn/mlp`（加载/校验/前向/softmax，纯推理）。
 - 模型文件缺失、维数不符、推理失败 ⇒ **fail-open** 回落 `RuleGate`；fallback 也缺失才报错。
 
 ## 特征向量 v1（冻结）
 
-由 `internal/gate/features.go` 的 `FeatureVectorV1` 唯一实现，**训练样本导出与推理共用同一函数**，
+由 `persona/gate/features.go` 的 `FeatureVectorV1` 唯一实现，**训练样本导出与推理共用同一函数**，
 所以两侧不会漂移；改特征必须同时升模型版本。
 
 | 槽位 | 含义 |
@@ -106,7 +106,7 @@ bash tools/trainGateModel.sh --data-dir data --min-samples 200 --min-accuracy 0.
 
 #### 特征来源（实时信号 → v1 特征）
 
-门控特征由 `internal/gate/derive.go` 的 `DeriveFeatures` 在装配器
+门控特征由 `persona/gate/derive.go` 的 `DeriveFeatures` 在装配器
 （`compensation.AssembleWithActive`）里统一补全——所有入口都经过这一处，
 **特征布局仍是冻结的 v1（17 维）**，只改输入值：
 

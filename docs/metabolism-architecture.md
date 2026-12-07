@@ -11,7 +11,7 @@
 | 内核形态 | 代谢是独立模板 `代谢内核`；角色用 `@实体 角色基础` 组合（其中含 `代谢内核`），不寄生在角色基础定义里 |
 | 旧脚本 | 全部作废，从零重建（`git HEAD` 仅作行为参考） |
 | 数值单位 | 物理量整数化：kcal、mL、0.1°C、mmHg、mg/dL、g |
-| 分层方式 | 规则 `优先级` 升序执行（**数值小的先跑**，`internal/engine/engine.go:190` 实证） |
+| 分层方式 | 规则 `优先级` 升序执行（**数值小的先跑**，`neko/engine/engine.go:190` 实证） |
 | 方向 | 代谢是唯一底层真值；上层只读它，投影层负责 0–100 玩家可见刻度 |
 
 ## 2. 分层与优先级带
@@ -154,13 +154,13 @@ entity_state_set(梦梦, values={代谢: {...默认值...}})
 
 用 `.local/probe`（编译 → 注册 → 建实体 → tick）实测得到，写新脚本必须遵守：
 
-1. **动作只在 `=` + 函数调用时求值**。`-=` 会被 `parseActionLine` 拼成 `"-" + value`（`internal/neko/parserRule.go:124`），接函数或 `$` 路径都会写成字面量字符串。
+1. **动作只在 `=` + 函数调用时求值**。`-=` 会被 `parseActionLine` 拼成 `"-" + value`（`neko/lang/parserRule.go:124`），接函数或 `$` 路径都会写成字面量字符串。
    - 错误写法：`$.代谢.能量储备 -= 代谢消耗热量()`
    - 正确写法：`$.代谢.能量储备 = 代谢能量储备下一步()`
 2. **算术必须在 `@函数` 里**，动作值不支持表达式（`a / b` 会被当字面量）。
 3. **除法返回浮点**；写回整型字段前用 `int()`，否则浮点值会落进字段（首版体温曾出现 `367.92`）。
 4. **`-=`/`+=` 接数字字面量是安全的**（编译为 add），只有接函数/路径才坏。
-5. **规则按 `优先级` 升序执行**（`internal/engine/engine.go:190`，数值小的先执行），`docs/neko-script.md` 已同步为升序。
+5. **规则按 `优先级` 升序执行**（`neko/engine/engine.go:190`，数值小的先执行），`docs/neko-script.md` 已同步为升序。
 6. **实体缺失路径时写入不会报错，而是把字符串塞进去**；探针里 `身体.*` 缺失导致 `代谢投影体力()` 被当字面量写入。上线前必须确认目标实体有对应字段（或先迁移）。
 
 ## 11. L1/L2 实测补充（2026-11-14）
@@ -201,7 +201,7 @@ scripts/kernel/injury/      injuryModel, injuryFunctions, injuryTick
 
 ### 11.4 待修引擎缺陷（脚本已规避）
 
-`internal/engine/ops.go` 的 `resolveOpValue` 应把 `$.路径` 归一为 `路径` 再交给 resolver（当前只 `text[1:]`）。
+`neko/engine/ops.go` 的 `resolveOpValue` 应把 `$.路径` 归一为 `路径` 再交给 resolver（当前只 `text[1:]`）。
 一行修复即可让 `$.` 写法可用；在修复前，脚本统一用 `{e}.`。
 
 ## 12. 团队并行收口（L4 / L5 / 引擎修复）
@@ -220,15 +220,15 @@ scripts/kernel/injury/      injuryModel, injuryFunctions, injuryTick
 
 ### 12.3 引擎修复（task-3）
 
-`internal/engine/ops.go` 的 `resolveOpValue` 新增 `resolveDollarValue`：
+`neko/engine/ops.go` 的 `resolveOpValue` 新增 `resolveDollarValue`：
 - `$.路径` → 归一为 `{e}.路径`；
 - 裸 `$路径` 先按原义解析，失败回退 `{e}.路径`；
 - `$1/$2`、`$[...]`、裸 `$` 维持旧语义。
-- 新增 `internal/engine/opsDollarRef_test.go`，三种写法均解析为当前实体字段。
+- 新增 `neko/engine/opsDollarRef_test.go`，三种写法均解析为当前实体字段。
 
 ### 12.4 测试基线
 
-`go test ./internal/engine` 全绿。`funcCall_test.go` 中依赖已删除旧语料（`scripts/kernel/behavior/cat_daily.neko`、`scripts/core/cat_core_v2.neko`）的 3 个用例改为「语料缺失则 skip」，语料恢复后自动生效。
+`go test ./neko/engine` 全绿。`funcCall_test.go` 中依赖已删除旧语料（`scripts/kernel/behavior/cat_daily.neko`、`scripts/core/cat_core_v2.neko`）的 3 个用例改为「语料缺失则 skip」，语料恢复后自动生效。
 
 ### 12.5 路径 / 穿透子层（L3 内）
 
@@ -251,7 +251,7 @@ scripts/kernel/injury/      injuryModel, injuryFunctions, injuryTick
 ### 12.6 多主体动作值（$1/$2）修复
 
 `resolveDollarValue` 增加 `$N` 分支：保留 `"$N."` 前缀先交给多主体 resolver（它只认该形态），失败再退回旧的「剥 `$`」行为。
-`internal/engine/opsMultiDollar_test.go` 覆盖：`$2.身体.体力` 写入对方字段、缺失路径保持字面量。
+`neko/engine/opsMultiDollar_test.go` 覆盖：`$2.身体.体力` 写入对方字段、缺失路径保持字面量。
 
 ## 13. 器官损害主链（本轮接通）
 

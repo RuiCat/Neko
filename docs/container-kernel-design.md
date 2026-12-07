@@ -26,7 +26,7 @@
 5. **一个字段一个写入者**：派生字段由函数写入，只写一次；写入后全局可读。
 6. **指向优先**：生理（完整性/功能/灌注/应力）、体温、属性（体质/敏捷/意志）、伤害、衣物遮挡一律读现有所有者，不复制。
 7. **无坐标**：不存体表 X/Y/Z、不存关节角度；唯一的一维量是「进入深度」（mm，沿腔道的弧长），它不是空间坐标。
-8. **多来源数值必须拆字段**：引擎一个字段只能绑一个 `@事件`（`internal/entity/schema.go:82-83`），多事件绑定 = 每个来源一个修正字段 + 一个派生总值。
+8. **多来源数值必须拆字段**：引擎一个字段只能绑一个 `@事件`（`neko/entity/schema.go:82-83`），多事件绑定 = 每个来源一个修正字段 + 一个派生总值。
 
 ---
 
@@ -129,7 +129,7 @@
 
 - 正常：内腔面朝腔内、外表面朝体腔，两者暴露=false。
 - 外翻：翻转段的内腔面 → 朝体外、暴露=true；外表面 → 朝翻转腔；`容器.可插入` 改指翻转腔，暴露面本身不再可插入。
-- **湿润度不放进面状态**：沿用 `器官状态.基础生理.湿润度`（`internal/engine/effects.go:58-64` 的效果别名目标），避免第二套真值。
+- **湿润度不放进面状态**：沿用 `器官状态.基础生理.湿润度`（`neko/engine/effects.go:58-64` 的效果别名目标），避免第二套真值。
 
 ### 3.4 器官清单与建议参数（设定值）
 
@@ -161,7 +161,7 @@
 
 ### 3.5 敏感度：多来源 + 过期
 
-**为什么必须拆字段**：引擎一个字段只能绑一个 `@事件`（`internal/entity/schema.go:82-83`，后者覆盖前者），事件处理器只拿得到 `新值/旧值/变化量`、拿不到来源（`scripts/kernel/events/eventsHooks.neko`）。因此“多事件绑定”的唯一可行形态是：
+**为什么必须拆字段**：引擎一个字段只能绑一个 `@事件`（`neko/entity/schema.go:82-83`，后者覆盖前者），事件处理器只拿得到 `新值/旧值/变化量`、拿不到来源（`scripts/kernel/events/eventsHooks.neko`）。因此“多事件绑定”的唯一可行形态是：
 
 ```
 敏感度 = clamp(敏感度基础 + Σ(各来源修正.值), 0, 100)   // 派生只读
@@ -465,14 +465,14 @@
 
 **已核实**
 
-- 一个字段只能绑一个 `@事件`（`internal/entity/schema.go:82-83`）；
-- `+=` 右侧为 JSON 容器时转 `append`（`internal/neko/parserRule.go:120-135`）；`-=` 不能删列表元素；`append` 不 extend（`internal/engine/ops.go:79-110`）；
-- 函数可持实体 ID 局部变量、动态查实体、跨实体写回、读 map（`internal/function/entityAccess.go:11-68`）；
-- 多主体规则头用全角逗号（`internal/neko/parserRule.go:71`）；
+- 一个字段只能绑一个 `@事件`（`neko/entity/schema.go:82-83`）；
+- `+=` 右侧为 JSON 容器时转 `append`（`neko/lang/parserRule.go:120-135`）；`-=` 不能删列表元素；`append` 不 extend（`neko/engine/ops.go:79-110`）；
+- 函数可持实体 ID 局部变量、动态查实体、跨实体写回、读 map（`neko/function/entityAccess.go:11-68`）；
+- 多主体规则头用全角逗号（`neko/lang/parserRule.go:71`）；
 - 层号：器官 3000–3010、路径 3990–4008，3020–3989 可用；
-- 函数实参支持 `$.路径`：`resolveCallArgument` 对非字面量走 `resolver(base)`（`internal/engine/funcCall.go:163-193`）；
-- `映射.get(变量键)` 可用：`methodGet` 接收运行时参数（`internal/function/methods.go:46-47`）；
-- 多主体同模板双实体：按选择器笛卡尔积绑定，**同一实体不可重复绑定**（`internal/engine/engine.go:287-320` 的 `seen` 检查），两个不同容器实体可以配对；受 `MAX_RULE_EVAL`/`MAX_TRANSITIONS` 上限约束；
+- 函数实参支持 `$.路径`：`resolveCallArgument` 对非字面量走 `resolver(base)`（`neko/engine/funcCall.go:163-193`）；
+- `映射.get(变量键)` 可用：`methodGet` 接收运行时参数（`neko/function/methods.go:46-47`）；
+- 多主体同模板双实体：按选择器笛卡尔积绑定，**同一实体不可重复绑定**（`neko/engine/engine.go:287-320` 的 `seen` 检查），两个不同容器实体可以配对；受 `MAX_RULE_EVAL`/`MAX_TRANSITIONS` 上限约束；
 - 规则动作值**不支持「路径/常数」算术表达式**（如 `$2.食物.中毒风险 / 2`），会被当字符串写入；算术必须收进 `@函数`，规则只做 `字段 = 函数(...)`。
 
 **待验证**

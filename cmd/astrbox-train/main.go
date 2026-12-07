@@ -12,9 +12,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/RuiCat/Neko/internal/gate"
-	"github.com/RuiCat/Neko/internal/learn/mlp"
-	"github.com/RuiCat/Neko/internal/learn/samples"
+	"github.com/RuiCat/Neko/persona/gate"
+	"github.com/RuiCat/Neko/persona/learn/mlp"
+	"github.com/RuiCat/Neko/persona/learn/samples"
 )
 
 // TRAIN_FILE 是导出的 MLP 训练集文件名（放在 <data-dir>/training/ 下）。

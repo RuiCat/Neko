@@ -580,7 +580,7 @@ K28 补一条**按实体**的补充提示词：在 Neko 面板里编辑，qqbot 
 
 ### 数据与路由（Go 控制面）
 
-- 存储 `data/session-boards.json`（`internal/sessionboard`，K1/K6）；两个 scope：
+- 存储 `data/session-boards.json`（`store/sessionboard`，K1/K6）；两个 scope：
   - `workspace` 板：`scope_id` = 工作区键；**一会话一区、独占写**（region=owner=调用方 sessionId），同工作区其它会话可读；
   - `global` 板：`scope_id` = `*`；**一工作区一区、区内共写**（region=owner=调用方 workspaceKey）；全体可读、只写本工作区自己的区。
 - `GET /boards?scope=&workspace=&since=`（K4）：`{ok, board, deltas?, since?, truncated?}`；
@@ -811,7 +811,7 @@ order 50，图标是猫脸），并把页面挂到主列 `main` 槽位的同名 
   字号/边框），颜色一律引用宿主语义令牌 `--dsw-alias-*`，深色/浅色跟随宿主主题。
 - **监视页标题栏**：PetUI 的 `createPanel` 给每个面板写死内联 `flex:1 1 auto` + `min-height:0`，
   监视页标题栏（「Neko Monitor + live」）因此可被压缩——切到「脚本」tab（上百行 DataTable）时
-  标题被挤到 4px、文字被裁掉。`internal/monitor/web/monitorLayout.js` 已把它改回
+  标题被挤到 4px、文字被裁掉。`runtime/monitor/web/monitorLayout.js` 已把它改回
   `flex:0 0 auto`（高度只由内容决定）。监视页资源是 `go:embed`，改动需 `make build` + 重启 DSH。
 - **生效需要重启 DSH**：`dsh.client` 在启动时扫描，改完 `plugins/dsh-astrbox/package.json` 或 `lib/client.js`
   后重启 `dsh web` 并刷新页面（当前会话跑在 DSH 内，不能自重启）。

@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/RuiCat/Neko/internal/journal"
-	"github.com/RuiCat/Neko/internal/replay"
+	"github.com/RuiCat/Neko/pipeline/replay"
+	"github.com/RuiCat/Neko/store/journal"
 )
 
 type report struct {

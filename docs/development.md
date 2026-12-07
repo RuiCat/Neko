@@ -22,34 +22,34 @@ make clean     # 删除 bin/
 单独跑某个包：
 
 ```bash
-go test ./internal/neko/ -run TestCorpus -v
-go test ./internal/registry/ -run TestReplayAllScripts -v
-go test ./internal/mcpserver/ -v
+go test ./neko/lang/ -run TestCorpus -v
+go test ./neko/script/ -run TestReplayAllScripts -v
+go test ./runtime/mcpserver/ -v
 ```
 
 ## 测试分层
 
 | 包 | 测什么 | 是否依赖真实数据 |
 |---|---|---|
-| `internal/neko` | 词法/语法、全语料（262 个 `.neko`）计数与错误 | 是（`../../scripts`） |
-| `internal/compiler` | 条件重写、规则编译、模板注解 | 部分（内联脚本） |
-| `internal/entity` | 模板继承、路径、查询、保存/重载 | 是 |
-| `internal/function` | `@函数` 解释器：15 个语料函数 + 语法特性 | 是（从 .neko 取真实函数体） |
-| `internal/events` | schema 构建、事件条件、处理器调用、深度保护 | 否（临时模板） |
-| `internal/engine` | 条件、效果、分支、多主体、冲突、真实实体集成 | 是 |
-| `internal/registry` | 应用/移除/引用计数、186 脚本重放、真实 Tick | 是（复制到临时目录） |
-| `internal/mcpserver` | 工具注册、in-memory MCP 客户端调用 | 是 |
-| `internal/config` | 默认值、JSON 合并、非法名称校验、状态组覆盖 | 否 |
+| `neko/lang` | 词法/语法、全语料（262 个 `.neko`）计数与错误 | 是（`../../scripts`） |
+| `neko/compile` | 条件重写、规则编译、模板注解 | 部分（内联脚本） |
+| `neko/entity` | 模板继承、路径、查询、保存/重载 | 是 |
+| `neko/function` | `@函数` 解释器：15 个语料函数 + 语法特性 | 是（从 .neko 取真实函数体） |
+| `neko/events` | schema 构建、事件条件、处理器调用、深度保护 | 否（临时模板） |
+| `neko/engine` | 条件、效果、分支、多主体、冲突、真实实体集成 | 是 |
+| `neko/script` | 应用/移除/引用计数、186 脚本重放、真实 Tick | 是（复制到临时目录） |
+| `runtime/mcpserver` | 工具注册、in-memory MCP 客户端调用 | 是 |
+| `config` | 默认值、JSON 合并、非法名称校验、状态组覆盖 | 否 |
 | `cmd/astrbox-mcp` | 真机 E2E：真实子进程 + stdio MCP 协议、HTTP token、脚本 apply/重启/remove、事件触发 | 是（复制到临时目录） |
 
 涉及写入的测试一律复制到 `t.TempDir()`，不会改仓库里的 `data/` 与 `scripts/`。
 
 ## 新增 MCP 工具
 
-1. 在 `internal/mcpserver/` 新建或扩展工具文件，定义参数 struct（`json` + `jsonschema` tag）。
+1. 在 `runtime/mcpserver/` 新建或扩展工具文件，定义参数 struct（`json` + `jsonschema` tag）。
 2. `mcp.AddTool(server, &mcp.Tool{...}, handler)` 注册；返回 `textResult`/`jsonResult`。
 3. 失败走 `fail(...)`，返回以 `❌` 开头的文本，不 panic。
-4. 补 `internal/mcpserver/server_test.go` 的调用断言。
+4. 补 `runtime/mcpserver/server_test.go` 的调用断言。
 5. 更新 `docs/mcp-tools.md`。
 
 ## 代码约束
@@ -90,7 +90,7 @@ config.json             # 可选，域词汇/HTTP 配置
 Python 版把脚本与数据放在同一目录；Go 版拆成两处，重放时从 `scripts/` 读源文件、向 `data/` 写状态。
 `data/` 已在 `.gitignore` 中排除；注册表缺失时启动会从 `scripts/*.neko` 自动引导注册，实体状态需从备份恢复。
 
-启动重放不写 `data/scripts.json`；只有显式写操作（apply/remove/实体写入）才落盘，规则 id 与 Python 一致（`internal/compiler/testdata/python_rule_ids.json` 是对照夹具）。迁移前仍建议备份：
+启动重放不写 `data/scripts.json`；只有显式写操作（apply/remove/实体写入）才落盘，规则 id 与 Python 一致（`neko/compile/testdata/python_rule_ids.json` 是对照夹具）。迁移前仍建议备份：
 
 ```bash
 cp -a data data.pre-go

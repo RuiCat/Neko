@@ -188,13 +188,13 @@
 
 | 模块 | 处置 |
 |---|---|
-| `internal/eventboard` 整包 | 删除，由 `internal/observation` 取代 |
-| `internal/control/blackboard.go`、`/blackboard` 路由 | 删除 |
-| `internal/mcpserver/blackboardTool.go`（`blackboard_get`） | 删除，由 `observation_get` 工具取代（读 §3.1/§3.2） |
+| `internal/eventboard` 整包 | 删除，由 `neko/observation` 取代 |
+| `runtime/control/blackboard.go`、`/blackboard` 路由 | 删除 |
+| `runtime/mcpserver/blackboardTool.go`（`blackboard_get`） | 删除，由 `observation_get` 工具取代（读 §3.1/§3.2） |
 | `plugins/dsh-astrbox/lib/blackboardText.mjs` + 测试 | 删除，由 `observationRender.mjs` 取代 |
 | `prompt.mjs` 的 `composeSnapshot` / `composePackage` / `createSnapshotMessage` / `SNAPSHOT_SOURCE_KIND` | 删除；`STATIC_USAGE_TEXT` 与 `truncateText` 保留（主提示词仍用） |
 | `config.paths` / `personaPaths` / `scenePaths` / `subscription*` 键 | 删除（改由 `observation.json` 驱动）；旧配置文件里出现时**读取即忽略**，不报错 |
 | `subscriptionFilter.mjs` + 测试 | 删除（过滤在服务端策略里） |
 | `dialogFeed` 独立推送链路 | 保留数据，随变化推送合并发出（不再单独成链） |
 
-保留：`internal/sessionboard`（多会话协作黑板，独立子系统）、`internal/blackboard`（回合内专家协调）、面板只读路由（改由 v2 供数）。
+保留：`store/sessionboard`（多会话协作黑板，独立子系统）、`persona/blackboard`（回合内专家协调）、面板只读路由（改由 v2 供数）。

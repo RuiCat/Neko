@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
 )
 
 func runValidate(runtime *bootstrap.Runtime) error {

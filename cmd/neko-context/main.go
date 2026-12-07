@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/RuiCat/Neko/internal/driver"
+	"github.com/RuiCat/Neko/runtime/driver"
 )
 
 // EXIT_USAGE marks invalid flags, a bad config or a rejected invocation.

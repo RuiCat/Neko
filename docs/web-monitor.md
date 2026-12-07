@@ -7,7 +7,7 @@
 - 页面：`http://127.0.0.1:8765/monitor/`
 - REST：`/monitor/api/*`
 - WebSocket：`/monitor/ws`
-- 设计真源：`design/tokens.json` → `design/dist/tokens.css` → `internal/monitor/web/tokens.css`（`make design` 重建）
+- 设计真源：`design/tokens.json` → `design/dist/tokens.css` → `runtime/monitor/web/tokens.css`（`make design` 重建）
 
 ## 启动
 
@@ -122,7 +122,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer abcdefghijklm
 （否则默认 stretch 会把行拉高、行间出现大空带）。写表单压成**一行**贴在面板底部
 （`路径` 输入 + `值` 输入 + `写入字段`，标签走 `aria-label`），字段列表占满剩余高度并自己滚动，
 不再用三行 FormRow 挤掉列表可视区。
-格式化是纯函数 `internal/monitor/web/detailFormat.mjs`，回归测试
+格式化是纯函数 `runtime/monitor/web/detailFormat.mjs`，回归测试
 `detailFormatTest.mjs` 已纳入 `make test`。监视页资源是 `go:embed`，改动需要 `make build` + 重启 DSH。
 
 ## 日志
@@ -143,8 +143,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer abcdefghijklm
 | 日志出现 `dsh-mcp: 监视器监听 127.0.0.1:8765 失败，MCP 继续运行` | 端口被占用 | `ss -ltnp 'sport = :8765'` 找到进程并停掉，或换 `-monitor-addr 127.0.0.1:8766` |
 | 进程退出码 `3`，日志 `数据目录已被另一个进程占用` | 同一 data-dir 已有 `bin/dsh-mcp` 持有 `.engine.lock` | 停掉旧进程，或给新进程换 `-data-dir`；确认无进程后再删 `data/.engine.lock` |
 | 进程退出码 `2`，日志 `http_token 字符集不合法` | `http_token` 不满足 `^[A-Za-z0-9_-]{16,128}$` | 改成 16–128 位合法字符（例：`abcdefghijklmnop1234`） |
-| `curl /monitor/` 返回 `404` | 页面未内嵌（`internal/monitor/web/index.html` 缺失） | 检出完整仓库后 `make design && make build`，确认 `internal/monitor/web/index.html` 存在 |
-| 页面打开但无样式 | `internal/monitor/web/tokens.css` 缺失或过期 | `make design` 重新生成并 `make build` |
+| `curl /monitor/` 返回 `404` | 页面未内嵌（`runtime/monitor/web/index.html` 缺失） | 检出完整仓库后 `make design && make build`，确认 `runtime/monitor/web/index.html` 存在 |
+| 页面打开但无样式 | `runtime/monitor/web/tokens.css` 缺失或过期 | `make design` 重新生成并 `make build` |
 | REST 返回 `401` | 配置了 `http_token` 但请求没带 token | 加 `-H 'X-Auth-Token: abcdefghijklmnop1234'` |
 | REST 返回 `403 forbidden` | Host 不在回环白名单 | 用 `127.0.0.1:8765` 或 `localhost:8765` 访问，不要用其它域名 |
 | 写请求返回 `403 write_disabled` | 没有配置 `http_token`（只读形态） | 在 `config.json` 配 `http_token` 后重启 |
@@ -156,7 +156,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer abcdefghijklm
 
 ```bash
 make test && make lint && make doctor
-bash ~/.dsh/skills/ui-composition/scripts/lint-ui-plan.sh --plan-dir design --tokens design/tokens.json --src-root internal/monitor/web
+bash ~/.dsh/skills/ui-composition/scripts/lint-ui-plan.sh --plan-dir design --tokens design/tokens.json --src-root runtime/monitor/web
 ```
 
 四个反例各自必须非 0：

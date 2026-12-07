@@ -12,10 +12,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/RuiCat/Neko/internal/bootstrap"
-	"github.com/RuiCat/Neko/internal/chat"
-	"github.com/RuiCat/Neko/internal/llm"
-	"github.com/RuiCat/Neko/internal/mcpserver"
+	"github.com/RuiCat/Neko/runtime/bootstrap"
+	"github.com/RuiCat/Neko/runtime/chat"
+	"github.com/RuiCat/Neko/runtime/llm"
+	"github.com/RuiCat/Neko/runtime/mcpserver"
 )
 
 // MAX_LINE_BYTES bounds one stdin turn.

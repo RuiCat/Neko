@@ -18,13 +18,15 @@ NIGHTLY_BIN := bin/astrbox-nightly
 TRAIN_BIN := bin/astrbox-train
 EMOTE_BIN := bin/astrbox-emote
 DATA_BIN := bin/neko-data
-GO_SOURCES := $(shell find cmd internal -name '*.go')
+GO_SOURCES := $(shell find cmd config neko persona pipeline runtime store internal -name '*.go')
+# go.work 里登记的全部模块；根目录没有 go.mod，所以 ./... 不能用，必须逐个模块跑。
+MODULES := config neko store persona pipeline runtime cmd internal
 
 # Design sources and the embedded page tree are build inputs: editing any of
 # them must rebuild the binaries (K6 / C19).
 DESIGN_SOURCES := design/tokens.json design/components.json design/composition.json
-WEB_SOURCES := $(shell find internal/monitor/web -type f)
-DESIGN_CSS := internal/monitor/web/tokens.css
+WEB_SOURCES := $(shell find runtime/monitor/web -type f)
+DESIGN_CSS := runtime/monitor/web/tokens.css
 
 # Build-time version; a source archive without .git falls back to "dev".
 VERSION := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
@@ -33,49 +35,53 @@ LDFLAGS := -X main.version=$(VERSION)
 # code-modularity 技能脚本：默认全局安装；CI/换用户时用 MODULARITY_LINT=... 覆盖。
 MODULARITY_LINT ?= $(HOME)/.dsh/skills/code-modularity/scripts/lintCodeModularity.sh
 
-.PHONY: all build test lint design monitor install-runtime install-plugins doctor run clean
+.PHONY: all build test lint design monitor install-runtime install-plugins doctor run clean workspace
+
+# workspace 维护：同步各模块的依赖与版本。
+workspace:
+	$(GO) work sync
 
 all: build
 
 build: $(ENGINE_BIN) $(DSH_BIN) $(CONTEXT_BIN) $(METRICS_BIN) $(REPLAY_BIN) $(CHAT_BIN) $(NIGHTLY_BIN) $(TRAIN_BIN) $(EMOTE_BIN) $(DATA_BIN)
 
-$(ENGINE_BIN): $(GO_SOURCES) $(DESIGN_SOURCES) $(WEB_SOURCES) $(DESIGN_CSS) go.mod go.sum
+$(ENGINE_BIN): $(GO_SOURCES) $(DESIGN_SOURCES) $(WEB_SOURCES) $(DESIGN_CSS) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(ENGINE_BIN) ./cmd/astrbox-mcp
 
-$(DSH_BIN): $(GO_SOURCES) $(DESIGN_SOURCES) $(WEB_SOURCES) $(DESIGN_CSS) go.mod go.sum
+$(DSH_BIN): $(GO_SOURCES) $(DESIGN_SOURCES) $(WEB_SOURCES) $(DESIGN_CSS) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(DSH_BIN) ./cmd/dsh-mcp
 
-$(CONTEXT_BIN): $(GO_SOURCES) go.mod go.sum
+$(CONTEXT_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(CONTEXT_BIN) ./cmd/neko-context
 
-$(METRICS_BIN): $(GO_SOURCES) go.mod go.sum
+$(METRICS_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(METRICS_BIN) ./cmd/astrbox-metrics
 
-$(REPLAY_BIN): $(GO_SOURCES) go.mod go.sum
+$(REPLAY_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(REPLAY_BIN) ./cmd/astrbox-replay
 
-$(CHAT_BIN): $(GO_SOURCES) go.mod go.sum
+$(CHAT_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(CHAT_BIN) ./cmd/neko-chat
 
-$(NIGHTLY_BIN): $(GO_SOURCES) go.mod go.sum
+$(NIGHTLY_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(NIGHTLY_BIN) ./cmd/astrbox-nightly
 
-$(TRAIN_BIN): $(GO_SOURCES) go.mod go.sum
+$(TRAIN_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(TRAIN_BIN) ./cmd/astrbox-train
 
-$(DATA_BIN): $(GO_SOURCES) go.mod go.sum
+$(DATA_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(DATA_BIN) ./cmd/neko-data
 
-$(EMOTE_BIN): $(GO_SOURCES) go.mod go.sum
+$(EMOTE_BIN): $(GO_SOURCES) go.work go.sum
 	@mkdir -p bin
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(EMOTE_BIN) ./cmd/astrbox-emote
 
@@ -88,8 +94,11 @@ $(DESIGN_CSS): $(DESIGN_SOURCES) design/dist/genTokens.py
 	cp design/dist/tokens.css $(DESIGN_CSS)
 
 test:
-	$(GO) test ./... -count=1
-	@set -- plugins/dsh-astrbox/lib/*Test.mjs internal/monitor/web/*Test.mjs; \
+	@for m in $(MODULES); do \
+		echo "== go test ./$$m/..."; \
+		$(GO) test ./$$m/... -count=1 || exit 1; \
+	done
+	@set -- plugins/dsh-astrbox/lib/*Test.mjs runtime/monitor/web/*Test.mjs; \
 	if [ -e "$$1" ]; then \
 		echo "node --test $$*"; \
 		node --test "$$@"; \
@@ -98,10 +107,13 @@ test:
 	fi
 
 lint:
-	$(GO) vet ./...
-	@test -z "$$(gofmt -l cmd internal)" || (echo "gofmt needed:"; gofmt -l cmd internal; exit 1)
+	@for m in $(MODULES); do \
+		echo "== go vet ./$$m/..."; \
+		$(GO) vet ./$$m/... || exit 1; \
+	done
+	@test -z "$$(gofmt -l $(MODULES))" || (echo "gofmt needed:"; gofmt -l $(MODULES); exit 1)
 	@test -f "$(MODULARITY_LINT)" || (echo "缺少 $(MODULARITY_LINT)（code-modularity 技能未安装；可用 MODULARITY_LINT=... 覆盖）" >&2; exit 1)
-	bash "$(MODULARITY_LINT)" internal cmd plugins/dsh-astrbox --naming --comments
+	bash "$(MODULARITY_LINT)" $(MODULES) plugins/dsh-astrbox --naming --comments
 
 # 拷贝运行时（bin/scripts/config）到 ~/.dsh-neko/Neko。
 # 用法：make install-runtime [NEKO_HOME=...] [PRUNE=1]；make -n install-runtime 为 dry-run。
