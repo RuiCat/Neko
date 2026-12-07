@@ -185,3 +185,59 @@ func TestAppendFileAppends(t *testing.T) {
 		t.Fatalf("追加后内容 = %q, want %q", raw, "1\n2\n")
 	}
 }
+
+// TestSymlinkCannotEscapeRoot pins the real escape vector: ".." is rejected
+// lexically, but a symlink planted inside the scope would otherwise let a read
+// and a write reach anywhere on the host. The os backend follows symlinks, so it
+// must verify the resolved path is still under root.
+func TestSymlinkCannotEscapeRoot(t *testing.T) {
+	root := t.TempDir()
+	outsideDir := t.TempDir()
+	secret := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(secret, []byte("TOPSECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(root, "link.txt")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(root, "linkdir")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+
+	f := New(root)
+	if _, err := f.ReadFile("link.txt"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("经符号链接读取应被拒绝，得到 %v", err)
+	}
+	if _, err := f.ReadFile("linkdir/secret.txt"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("经符号链接目录读取应被拒绝，得到 %v", err)
+	}
+	if _, err := f.Stat("link.txt"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("Stat 经符号链接应被拒绝，得到 %v", err)
+	}
+	if _, err := f.List("linkdir"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("List 经符号链接目录应被拒绝，得到 %v", err)
+	}
+	if err := f.WriteFile("linkdir/new.txt", []byte("x"), vfs.WriteOptions{}); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("经符号链接目录写入应被拒绝，得到 %v", err)
+	}
+	// 外部文件必须原封不动。
+	raw, err := os.ReadFile(secret)
+	if err != nil || string(raw) != "TOPSECRET" {
+		t.Fatalf("外部文件被改动：%q, %v", raw, err)
+	}
+}
+
+// TestAbsolutePathIsScopeRelative pins that "/x" means "x under the root", not
+// the host's /x.
+func TestAbsolutePathIsScopeRelative(t *testing.T) {
+	f, root := newTestFS(t)
+	if err := f.WriteFile("/a.txt", []byte("v"), vfs.WriteOptions{}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "a.txt")); err != nil {
+		t.Fatalf("'/a.txt' 应落在作用域根内: %v", err)
+	}
+	if _, err := os.Stat("/a.txt"); err == nil {
+		t.Fatal("'/a.txt' 不应写到宿主根目录")
+	}
+}

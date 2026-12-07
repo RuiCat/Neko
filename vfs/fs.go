@@ -40,8 +40,17 @@ type WriteOptions struct {
 // FS is the file-system interface.
 //
 // All paths are scope-relative and '/' separated. A leading '/' is accepted and
-// means the same thing. ".." segments are rejected with ErrInvalidPath — a
-// virtual tree has a single root and no way to escape it.
+// means the same thing: "/x" is the file x under the scope root, never the
+// host's /x.
+//
+// # 隔离契约（每个实现都必须满足）
+//
+//  1. ".." 段一律拒绝（ErrInvalidPath）。虚拟树只有一个根。
+//  2. 任何操作都不得触及作用域根之外的路径。这不只是词法检查：
+//     os 后端会跟随符号链接，所以它必须在解析后验证路径仍在根内；
+//     数据库后端天然满足（没有链接概念），但跨作用域的引用同样要拒绝。
+//  3. 作用域由一个 Scope 绑定，实现无法自行扩大。多个实体各持一个 FS 时，
+//     它们之间不能互相看见——这正是「按实体隔离」的落地方式。
 type FS interface {
 	// ReadFile returns the whole file. A missing path returns an error wrapping
 	// fs.ErrNotExist.
