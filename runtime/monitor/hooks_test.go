@@ -53,7 +53,7 @@ func TestTickObserverNonBlocking(t *testing.T) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if _, ok := env.server.LatestTickPayload(); ok {
+		if _, ok := env.server.pusher.LatestTickPayload(); ok {
 			break
 		}
 		if time.Now().After(deadline) {

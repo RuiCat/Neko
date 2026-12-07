@@ -277,3 +277,73 @@ hub.SetPolicy(nekows.PartitionPolicyFunc(nekows.SelfOnly))   // 只能看自己
   否则浏览器认为握手失败。`Handshake.Subprotocol` 补上。
 - **死锁**：`sendInitial` 持有 `c.mu` 却调用了会再加锁的 `topicList()`。
   Go 的 Mutex 不可重入，测试直接挂死 40 秒。拆出 `topicListLocked`。
+
+## 11. 已实施：WS 端点接进 `serve`
+
+### 11.1 装配收拢到 `runtime/push`
+
+monitor 与 `neko-mcp serve` 需要完全一样的推送行为。复制一份会让「面板看到的」
+与「客户端看到的」逐渐漂移，所以两者共用同一个包：
+
+```
+runtime/push/
+├── push.go       Pusher：拥有 hub，暴露 Handler / LatestTickPayload
+├── wire.go       四类信号的接线（tick / 诊断 / 观察 / 字段变更）
+├── provider.go   快照内容（按 topic 产出）
+├── policy.go     订阅授权（自己 + 全局库，聚合分区要没绑定）
+└── handshake.go  一次 HTTP 请求 → ws.Handshake
+```
+
+monitor 从 2024 行降到 1439 行，再降到 **约 1150 行**——它现在只负责
+「面板的 REST + 静态页」，推送全交给 push。
+
+### 11.2 一个端口两种协议
+
+```bash
+./bin/neko-mcp serve --transport=http --addr 127.0.0.1:8765
+#   MCP: http://127.0.0.1:8765/
+#   推送: ws://127.0.0.1:8765/ws?partition=角色:咪咪&topics=state,tick
+```
+
+```go
+mux := http.NewServeMux()
+mux.Handle("/", mcpHandler)
+mux.Handle(wsPath, pusher.Handler(runtime.Config.HttpToken))
+```
+
+### 11.3 tick 是心跳，不是变更通知
+
+第一版按 `result.Transitions` 的实体分流，实测发现**收不到**——因为一个 tick
+常常没有任何状态转移（`hint=无状态变化`），分流就空转了。
+
+改为广播到所有**有连接的分区**（`hub.Partitions()`）。tick 是心跳：
+每个绑定角色的客户端都该知道「世界又走了一步」，哪怕自己没变化。
+
+### 11.4 实测（真实进程 + 真实 WebSocket）
+
+```
+hello                              version=dev readOnly=false
+snapshot topic=diagnostics         partition=角色:咪咪
+snapshot topic=state               partition=角色:咪咪  实体数=1
+snapshot topic=tick                partition=角色:咪咪
+delta × 12                         （tick 内的字段变化）
+tick                               （心跳，无转移也推）
+```
+
+订阅隔离同样生效：
+
+```
+绑定 角色:咪咪 的连接 → subscribe{partition: 角色:梦梦}
+  → {"type":"error","message":"无权订阅该分区"}
+```
+
+### 11.5 踩过的两个坑
+
+**子协议前缀写死。** `push` 初版用 `neko.token.`，面板用 `astrbox.token.`，
+握手全部 401。前缀是调用方的事（前端已经约定好了），改成 `Options.SubprotocolPrefix`。
+
+**探针把输出截断了。** 手工验证时把每帧截到 120 字符打印，而 tick 帧的
+`type` 字段排在很长的 `result` 之后，被截掉了——看着像「没收到 tick」，
+其实收到了。教训：验证工具的显示逻辑本身也要能信任，否则会把探测误差
+当成产品缺陷。最后用进程内测试（`TestTickReachesSubscribedPartition`）
+锁住行为，不依赖任何手工观察。
