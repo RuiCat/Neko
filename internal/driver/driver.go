@@ -4,6 +4,7 @@ package driver
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -286,6 +287,30 @@ func (d *Driver) HandleTurnEnd(sessionID string, turn int) error {
 		record.LastTurn = turn
 	})
 	return err
+}
+
+// ContextForEntity returns the context bound to one engine entity, so a tick
+// that wants to start a turn (fallback completion escalation) can address the
+// right character. Sorted iteration keeps the pick stable when several contexts
+// share an entity; an unbound entity reports false.
+func (d *Driver) ContextForEntity(entityID string) (string, bool) {
+	entityID = strings.TrimSpace(entityID)
+	if entityID == "" {
+		return "", false
+	}
+	d.mu.Lock()
+	ids := make([]string, 0, len(d.specs))
+	for contextID := range d.specs {
+		ids = append(ids, contextID)
+	}
+	d.mu.Unlock()
+	sort.Strings(ids)
+	for _, contextID := range ids {
+		if d.specs[contextID].entityID() == entityID {
+			return contextID, true
+		}
+	}
+	return "", false
 }
 
 // ContextForSession returns the context that owns a DSH session id.

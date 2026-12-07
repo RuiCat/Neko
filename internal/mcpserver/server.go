@@ -71,6 +71,11 @@ type Server struct {
 	// disables the board side effect without changing tick behavior.
 	boardPublisherMu sync.RWMutex
 	boardPublisher   func(entityID, text string)
+	// escalationPublisher forwards an unanswered 补全请求 card once 已发 reaches
+	// 2, so the host can start a real turn instead of waiting for the next one.
+	// nil keeps escalation script-only (astrbox-mcp without the DSH bridge).
+	escalationMu        sync.RWMutex
+	escalationPublisher func(entityID, text string)
 	// opsDeps backs the operational tools (nightly/judge/candidates/repair);
 	// bootstrap wires it from the runtime.
 	opsDeps ops.Deps
