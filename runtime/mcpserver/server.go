@@ -47,6 +47,11 @@ type Server struct {
 	contextTools bool
 	// workspaces 是实体工作区管理器；nil 表示工作区工具未启用。
 	workspaces *workspace.Manager
+	// roots 是工具可见的两类根：共享文件夹 + 实体工作区。
+	// fs_* 与 emote_* 都只在这两类根里走，不存在「数据目录随便读」的路径。
+	roots *workspace.Roots
+	// emoteSubdir 是表情库在共享文件夹下的子目录（默认 emotes）。
+	emoteSubdir string
 	// workspaceObserver 接收工作区变化（ws 推送用）。
 	workspaceObserver func(entityID, area, op, id string)
 	// keys 是凭据表；nil 表示该后端不支持凭据管理（JSON 后端）。
@@ -204,6 +209,9 @@ func (s *Server) Registry() *nekomcp.Registry {
 	reg.AddGroup(nekomcp.GroupPipeline, "flow", s.addFlowTool)
 	reg.AddGroup(nekomcp.GroupPipeline, "ops", s.addOpsTools)
 	reg.AddGroup(nekomcp.GroupHost, "emote", s.addEmoteTools)
+	// 表情库的读写：列表/详情对所有凭据开放；增删改由 admin 把关（IsAdminTool
+	// 只拦 key_ 前缀，所以这里显式收进单独一组并在工具内判权限）。
+	reg.AddGroup(nekomcp.GroupEngine, "emote_admin", s.addEmoteAdminTools)
 	if s.contextTools {
 		reg.AddGroup(nekomcp.GroupHost, "context", s.addContextTools)
 	}

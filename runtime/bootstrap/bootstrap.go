@@ -33,6 +33,7 @@ import (
 	"github.com/RuiCat/Neko/store/router"
 	"github.com/RuiCat/Neko/store/sessionboard"
 	"github.com/RuiCat/Neko/store/sqlite"
+	"github.com/RuiCat/Neko/vfs"
 	"github.com/RuiCat/Neko/vfs/osfs"
 	"github.com/RuiCat/Neko/workspace"
 )
@@ -77,6 +78,8 @@ type Options struct {
 type Runtime struct {
 	Config config.Config
 	Store  entity.Store
+	// EmoteSubdir 是表情库在共享文件夹下的子目录（默认 emotes）。
+	EmoteSubdir string
 	// Keys 是凭据表（只有 sqlite 后端有）；nil 表示退回配置文件模式。
 	Keys *sqlite.Store
 	// Router owns the 全局库 ⊕ 实体库 split. nil when the backend keeps one
@@ -321,11 +324,23 @@ func (r *Runtime) SaveExperts() error {
 // 分开的好处是删工作区不会碰到状态，备份工作区也不用连数据库一起拷。
 const WORKSPACE_DIR = "workspaces"
 
+// SHARED_DIR 是共享文件夹（相对数据目录）。
+//
+// 工具能碰的只有两处：这里 + 各实体自己的 workspaces/<id>/。
+// 表情库住在 shared/emotes/ 下——它是共享资产，全库一份。
+const SHARED_DIR = "shared"
+
 func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	server := mcpserver.New(r.Store, r.Machine, r.Registry)
 	server.SetDataDir(r.DataDir)
 	// 实体工作区：每个实体一块独立目录，文件/记忆/任务/对话都在里面。
-	server.SetWorkspaces(workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR))
+	server.SetRoots(&workspace.Roots{
+		Manager: workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR),
+		// 共享文件夹：全库一份，表情库住在它下面。
+		Shared: vfs.Sub(r.Store.FileSystem(), SHARED_DIR),
+	})
+	// 表情库在共享文件夹下的子目录；配置里能改名（多套表情库时用）。
+	server.SetEmoteSubdir(r.EmoteSubdir)
 	// 凭据表：只有 sqlite 后端有；JSON 后端为 nil，管理工具会明确报错。
 	server.SetKeys(r.Keys)
 	server.SetEventBridge(r.Events.Bridge())
