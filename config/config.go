@@ -96,6 +96,30 @@ type Config struct {
 	// applies. A relative value resolves against the config file's directory;
 	// the -emote-dir flag and $ASTRBOX_EMOTE_DIR win over it.
 	EmoteDir string `json:"emote_dir"`
+	// Embedding 是 embedding 模型服务的连接参数。
+	//
+	// 留空即未配置：依赖它的功能（表情语义检索、以后的记忆索引）会关闭，
+	// 而不是注册一堆必然失败的工具。
+	Embedding EmbeddingConfig `json:"embedding"`
+}
+
+// EmbeddingConfig 是 embedding 服务的配置。
+//
+// 这里只放**连接参数**，协议实现在 github.com/RuiCat/Neko/embedding。
+// 配置结构跟着那个包走，不在这里重复定义语义。
+type EmbeddingConfig struct {
+	// BaseURL 是服务根地址（不含 /embeddings），如 https://api.openai.com/v1。
+	BaseURL string `json:"base_url"`
+	// APIKey 是 Bearer 凭据；留空表示不带 Authorization（本地服务）。
+	APIKey string `json:"api_key"`
+	// Model 是模型名。**留空即未配置**——地址有默认值，模型没有。
+	Model string `json:"model"`
+	// Dim 是向量维度；配了就能在换模型时当场发现不一致。
+	Dim int `json:"dim"`
+	// TimeoutSecs 是单次请求超时（秒）。
+	TimeoutSecs int `json:"timeout_secs"`
+	// Batch 是批量请求的条数上限。
+	Batch int `json:"batch"`
 }
 
 // FallbackRoom names one room of the fallback house, its in-room points and

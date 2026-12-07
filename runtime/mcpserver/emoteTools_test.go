@@ -16,6 +16,8 @@ import (
 func TestEmoteToolRegistered(t *testing.T) {
 	server, cleanup := newTestServer(t)
 	defer cleanup()
+	// 表情工具默认关闭（需要 embedding 后端），这个用例显式打开。
+	server.SetEmotesEnabled(true)
 	server.SetEmoteClient(emote.NewClient(emote.Config{Dir: t.TempDir()}))
 	session, cancel := connect(t, server)
 	defer cancel()

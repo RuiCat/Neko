@@ -30,10 +30,18 @@ func (s *Server) addEmoteTools(server *mcp.Server) {
 			return fail("text 不能为空")
 		}
 		if s.emoteClient == nil {
-			return fail("表情库未配置")
+			return fail("表情库未配置（需要 config 里的 embedding.model 或 -emotes 打开）")
+		}
+		// embedding 已自动关闭时直接说清楚，不让模型去猜。
+		if status := s.emoteClient.EmbeddingStatus(); status != nil {
+			return fail("表情检索不可用: %s。这不是用法问题，不要重试；"+
+				"需要修复 embedding 配置或额度后重启服务。", status)
 		}
 		result, err := s.emoteClient.Find(ctx, text, args.Top)
 		if err != nil {
+			// 把失败原因原样交给模型。如果 embedding 已自动关闭，
+			// 原因里会带「已自动关闭 + 为什么」——模型据此知道
+			// 不是自己用法不对，而是服务不可用，不该反复重试。
 			return fail("表情匹配失败: %s", err)
 		}
 		return jsonResult(result)

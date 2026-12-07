@@ -21,8 +21,7 @@ const (
 	// DEFAULT_MODEL is the Ollama embedding model the current 768-dim index was
 	// built with; a different model invalidates the index.
 	DEFAULT_MODEL = "nomic-embed-text"
-	// DEFAULT_EMBED_URL is the Ollama embeddings endpoint used by the Python
-	// version (kept for byte-compatible request/response behavior).
+	// DEFAULT_EMBED_URL 保留给旧配置；新的调用走 embedding 包的 OpenAI 兼容端点。
 	DEFAULT_EMBED_URL = "http://127.0.0.1:11434/api/embeddings"
 	// DEFAULT_TIMEOUT bounds one embedding request.
 	DEFAULT_TIMEOUT = 60 * time.Second
@@ -122,6 +121,9 @@ type Config struct {
 	Dir string
 	// Model overrides DEFAULT_MODEL.
 	Model string
+	// EmbedClient 是外部注入的 embedding 客户端（由装配层按配置建好）。
+	// 非空时 Model/EmbedURL/Timeout 都不生效。
+	EmbedClient Embedder
 	// EmbedURL overrides DEFAULT_EMBED_URL.
 	EmbedURL string
 	// Timeout overrides DEFAULT_TIMEOUT.
@@ -145,7 +147,10 @@ func (c Config) normalized() Config {
 	return c
 }
 
-// Embedder turns query text into a vector.
+// Embedder 是 embedding 客户端的最小契约。
+//
+// 具体实现来自 github.com/RuiCat/Neko/embedding——表情检索与以后的记忆索引
+// 共用一个客户端，不再各自绑死某个服务的私有协议。
 type Embedder interface {
 	Embed(ctx context.Context, text string) ([]float32, error)
 }

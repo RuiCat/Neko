@@ -52,6 +52,12 @@ type Server struct {
 	roots *workspace.Roots
 	// emoteSubdir 是表情库在共享文件夹下的子目录（默认 emotes）。
 	emoteSubdir string
+	// emotesEnabled 控制是否注册表情工具。
+	//
+	// 默认 false：emote_find 与 emote_rebuild 都要调 embedding（Ollama），
+	// 没有它的话 emote_find 每次调用都失败——注册一个必然失败的工具
+	// 只会让调用方反复重试。等 Ollama 就绪再用 -emotes 打开。
+	emotesEnabled bool
 	// workspaceObserver 接收工作区变化（ws 推送用）。
 	workspaceObserver func(entityID, area, op, id string)
 	// keys 是凭据表；nil 表示该后端不支持凭据管理（JSON 后端）。
@@ -208,10 +214,11 @@ func (s *Server) Registry() *nekomcp.Registry {
 	reg.AddGroup(nekomcp.GroupPersona, "training", s.addTrainingTools)
 	reg.AddGroup(nekomcp.GroupPipeline, "flow", s.addFlowTool)
 	reg.AddGroup(nekomcp.GroupPipeline, "ops", s.addOpsTools)
-	reg.AddGroup(nekomcp.GroupHost, "emote", s.addEmoteTools)
-	// 表情库的读写：列表/详情对所有凭据开放；增删改由 admin 把关（IsAdminTool
-	// 只拦 key_ 前缀，所以这里显式收进单独一组并在工具内判权限）。
-	reg.AddGroup(nekomcp.GroupEngine, "emote_admin", s.addEmoteAdminTools)
+	if s.emotesEnabled {
+		reg.AddGroup(nekomcp.GroupHost, "emote", s.addEmoteTools)
+		// 表情库的读写：列表/详情对所有凭据开放；增删改由 admin 把关。
+		reg.AddGroup(nekomcp.GroupEngine, "emote_admin", s.addEmoteAdminTools)
+	}
 	if s.contextTools {
 		reg.AddGroup(nekomcp.GroupHost, "context", s.addContextTools)
 	}

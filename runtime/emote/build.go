@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/RuiCat/Neko/embedding"
 	"math"
 	"math/rand"
 	"os"
@@ -158,7 +159,14 @@ func buildVectors(ctx context.Context, options BuildOptions, index map[string]In
 	}
 	embedder := options.Embedder
 	if embedder == nil {
-		embedder = NewOllamaEmbedder(options.EmbedURL, options.Model, options.Timeout)
+		fallback, err := embedding.New(embedding.Config{
+			BaseURL: options.EmbedURL,
+			Model:   options.Model,
+		})
+		if err != nil {
+			return nil, 0, 0, 0, fmt.Errorf("建 embedding 客户端失败: %w", err)
+		}
+		embedder = fallback
 	}
 	pending := make([]string, 0, len(order))
 	skipped := 0
