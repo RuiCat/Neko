@@ -38,6 +38,12 @@ func (s *Server) addEmoteTools(server *mcp.Server) {
 				"需要修复 embedding 配置或额度后重启服务。", status)
 		}
 		result, err := s.emoteClient.Find(ctx, text, args.Top)
+		if err == nil && result.Source == "keyword" && len(result.Results) == 0 {
+			// 没有向量库时只有关键词层，语义检索完全不工作。
+			// 说清楚比返回一个空列表好——后者看起来像「没这张表情」。
+			return fail("语义检索不可用：表情向量库还没建（只有关键词层，且这次没命中）。" +
+				"这不是用法问题：需要先 emote_rebuild 建向量库。跨语义的查询现在查不到。")
+		}
 		if err != nil {
 			// 把失败原因原样交给模型。如果 embedding 已自动关闭，
 			// 原因里会带「已自动关闭 + 为什么」——模型据此知道
