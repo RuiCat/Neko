@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -323,5 +324,58 @@ func TestEntityScriptCannotTargetMissingEntity(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("应报角色边界错误，实际 %+v", result.Errors)
+	}
+}
+
+// TestReplayFindsEntityScriptSource 固定一条曾经静默失效的路径：
+// 实体脚本注册了，但重放时用错文件系统，读不到源文件就跳过——
+// 规则看着在注册表里，实际一条都没加载。
+func TestReplayFindsEntityScriptSource(t *testing.T) {
+	dir := t.TempDir()
+	store := entity.NewStore(dir)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	machine := engine.New(store)
+	reg, err := New(store, machine, osfs.New(filepath.Join(dir, "registry")), "scripts.json", "/scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 实体脚本根与 scriptsDir 完全分开，模拟真实装配（dataDir vs scriptsDir）。
+	reg.SetEntityScriptsScope(osfs.New(dir), "entities")
+	if _, err := store.CreateWithTypes("角色:猫猫", []string{"角色基础"}, map[string]any{"数": 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if r := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫", Name: "daily",
+		Text: `@规则[$] {
+  id: catReplayMark
+  $.数 >= 0 {
+    $.数 = 1
+  }
+}`,
+	}); !r.OK {
+		t.Fatalf("apply 失败: %+v", r.Errors)
+	}
+
+	// 换一个新的 Registry（不带内存条目），只靠注册表 + 源文件重放。
+	replayed, err := New(store, machine, osfs.New(filepath.Join(dir, "registry")), "scripts.json", "/scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed.SetEntityScriptsScope(osfs.New(dir), "entities")
+	result := replayed.ReplayAll()
+	if len(result.Skipped) > 0 {
+		t.Fatalf("实体脚本不该被跳过（源文件找不到？）: %v", result.Skipped)
+	}
+	if len(result.Replayed) != 1 {
+		t.Fatalf("应重放 1 个脚本，实际 replayed=%v failed=%v", result.Replayed, result.Failed)
+	}
+
+	machine.Tick("")
+	// 规则里写的是字符串 "1"，序列化后可能回到 string 或数字，按字面量比。
+	if got := fmt.Sprintf("%v", store.Get("角色:猫猫").Data["数"]); got != "1" {
+		t.Fatalf("重放后规则应生效（数=1），实际 %v", got)
 	}
 }

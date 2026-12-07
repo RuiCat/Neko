@@ -107,8 +107,10 @@ func (r *Registry) ReplayAll() ReplayResult {
 			out.Failed = append(out.Failed, key)
 			continue
 		}
-		path := r.sourcePath(owner, name)
-		raw, err := r.scriptsFS.ReadFile(path)
+		// 必须按归属选文件系统：实体脚本住在数据目录下的
+		// entities/<id>/scripts/，用 scriptsFS 去读必然「源文件缺失」，
+		// 而且失败方式是静默跳过——规则看着注册了，其实一条都没生效。
+		raw, err := r.readSource(owner, name)
 		if err != nil {
 			out.Skipped = append(out.Skipped, key)
 			r.recordSkipped(key, err)

@@ -15,16 +15,22 @@ func runValidate(runtime *bootstrap.Runtime) error {
 	problems := []string{}
 
 	// 1) 模板文件齐全 + 父链 sidecar 齐全
-	names := runtime.Store.ListTemplates()
-	for _, name := range names {
-		file := filepath.Join(runtime.DataDir, "templates", strings.ReplaceAll(name, ":", "_")+".json")
-		if _, err := os.Stat(file); err != nil {
-			problems = append(problems, fmt.Sprintf("模板文件缺失: %s", file))
-		}
-		if parents := runtime.Store.GetTemplateParents(name); len(parents) > 0 {
-			sidecar := strings.TrimSuffix(file, ".json") + ".parents.json"
-			if _, err := os.Stat(sidecar); err != nil {
-				problems = append(problems, fmt.Sprintf("父链 sidecar 缺失: %s", sidecar))
+	//
+	// 这一步只对 JSON 后端有意义：模板在 sqlite 里是数据库行，SaveTemplateFile
+	// 是空操作，根本不会写 templates/*.json。不区分后端就会在 sqlite 上报
+	// 「每个模板都缺文件」，把真正的问题淹掉。
+	if hasTemplateSidecars(runtime) {
+		names := runtime.Store.ListTemplates()
+		for _, name := range names {
+			file := filepath.Join(runtime.DataDir, "templates", strings.ReplaceAll(name, ":", "_")+".json")
+			if _, err := os.Stat(file); err != nil {
+				problems = append(problems, fmt.Sprintf("模板文件缺失: %s", file))
+			}
+			if parents := runtime.Store.GetTemplateParents(name); len(parents) > 0 {
+				sidecar := strings.TrimSuffix(file, ".json") + ".parents.json"
+				if _, err := os.Stat(sidecar); err != nil {
+					problems = append(problems, fmt.Sprintf("父链 sidecar 缺失: %s", sidecar))
+				}
 			}
 		}
 	}
@@ -70,11 +76,19 @@ func runValidate(runtime *bootstrap.Runtime) error {
 	}
 
 	if len(problems) == 0 {
-		fmt.Printf("validate ok: 模板 %d，实体 %d\n", len(names), len(runtime.Store.ListAll()))
+		fmt.Printf("validate ok: 模板 %d，实体 %d\n", len(runtime.Store.ListTemplates()), len(runtime.Store.ListAll()))
 		return nil
 	}
 	for _, problem := range problems {
 		fmt.Printf("FAIL %s\n", problem)
 	}
 	return fmt.Errorf("校验失败 %d 项", len(problems))
+}
+
+// hasTemplateSidecars 报告这个后端会不会写 templates/*.json。
+//
+// 判据是「谁拥有存储」而不是直接看 StoreKind 字符串：sqlite 后端总有一个
+// Router，JSON 后端没有。这样以后再加后端也不用改这里。
+func hasTemplateSidecars(runtime *bootstrap.Runtime) bool {
+	return runtime.Router == nil
 }
