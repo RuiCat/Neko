@@ -98,3 +98,89 @@ func TestNoMiddlewareMeansNoPrincipal(t *testing.T) {
 		t.Fatalf("工具观测 = %v", observed)
 	}
 }
+
+// TestScopeMiddlewareRejectsForeignGroup 验证 Scopes 真的拦住跨组调用。
+//
+// 认证只回答「你是谁」；没有这一步，一把只读 key 也能调 entity_delete。
+func TestScopeMiddlewareRejectsForeignGroup(t *testing.T) {
+	reg := NewRegistry()
+	reg.AddGroup(GroupEngine, "engine", func(server *sdk.Server) {
+		sdk.AddTool(server, &sdk.Tool{Name: "entity_state_get"}, func(ctx context.Context, req *sdk.CallToolRequest, in struct{}) (*sdk.CallToolResult, any, error) {
+			return Text("ok")
+		})
+		sdk.AddTool(server, &sdk.Tool{Name: "entity_delete"}, func(ctx context.Context, req *sdk.CallToolRequest, in struct{}) (*sdk.CallToolResult, any, error) {
+			return Text("deleted")
+		})
+	})
+	reg.AddGroup(GroupPipeline, "pipeline", func(server *sdk.Server) {
+		sdk.AddTool(server, &sdk.Tool{Name: "nightly_run"}, func(ctx context.Context, req *sdk.CallToolRequest, in struct{}) (*sdk.CallToolResult, any, error) {
+			return Text("ran")
+		})
+	})
+	// 认证：固定给出只允许 engine 组的主体。
+	reg.Use(
+		func(next sdk.MethodHandler) sdk.MethodHandler {
+			return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+				ctx = WithPrincipal(ctx, Principal{Peer: "k", Entity: "猫猫", Scopes: []string{"engine"}})
+				return next(ctx, method, req)
+			}
+		},
+		ScopeMiddleware(func(toolName string) Group {
+			switch {
+			case toolName == "nightly_run":
+				return GroupPipeline
+			case len(toolName) > 7 && toolName[:7] == "entity_":
+				return GroupEngine
+			}
+			return ""
+		}),
+	)
+	client := newMemSession(t, reg)
+
+	// engine 组的工具：放行。
+	if _, err := client.CallTool(context.Background(), &sdk.CallToolParams{Name: "entity_state_get", Arguments: map[string]any{}}); err != nil {
+		t.Fatalf("允许的工具被拒: %v", err)
+	}
+	// pipeline 组的工具：必须被拒。
+	if _, err := client.CallTool(context.Background(), &sdk.CallToolParams{Name: "nightly_run", Arguments: map[string]any{}}); err == nil {
+		t.Fatal("不在 Scopes 里的工具应被拒绝")
+	}
+}
+
+// TestScopeMiddlewareEmptyScopesAllowsAll 验证不设 Scopes 时不限制。
+func TestScopeMiddlewareEmptyScopesAllowsAll(t *testing.T) {
+	reg := NewRegistry()
+	reg.AddGroup(GroupPipeline, "pipeline", func(server *sdk.Server) {
+		sdk.AddTool(server, &sdk.Tool{Name: "nightly_run"}, func(ctx context.Context, req *sdk.CallToolRequest, in struct{}) (*sdk.CallToolResult, any, error) {
+			return Text("ran")
+		})
+	})
+	reg.Use(ScopeMiddleware(func(string) Group { return GroupPipeline }))
+	client := newMemSession(t, reg)
+	if _, err := client.CallTool(context.Background(), &sdk.CallToolParams{Name: "nightly_run", Arguments: map[string]any{}}); err != nil {
+		t.Fatalf("空 Scopes 不该限制: %v", err)
+	}
+}
+
+// newMemSession 建一个连到 registry 的客户端会话。
+func newMemSession(t *testing.T, reg *Registry) *sdk.ClientSession {
+	t.Helper()
+	server, err := reg.Bind(nil)
+	if err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	ctx := context.Background()
+	clientTransport, serverTransport := sdk.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("connect server: %v", err)
+	}
+	t.Cleanup(func() { serverSession.Close() })
+	client := sdk.NewClient(&sdk.Implementation{Name: "test"}, nil)
+	clientSession, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("connect client: %v", err)
+	}
+	t.Cleanup(func() { clientSession.Close() })
+	return clientSession
+}
