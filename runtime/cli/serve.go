@@ -13,22 +13,28 @@ import (
 	"strings"
 
 	"github.com/RuiCat/Neko/runtime/bootstrap"
+	"github.com/RuiCat/Neko/runtime/push"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // ServeOptions 是 serve 子命令的参数。
 type ServeOptions struct {
-	DataDir       string
-	ScriptsDir    string
-	StoreKind     string
-	ConfigPath    string
-	EmoteDir      string
-	Transport     string
-	Addr          string
+	DataDir    string
+	ScriptsDir string
+	StoreKind  string
+	ConfigPath string
+	EmoteDir   string
+	Transport  string
+	Addr       string
+	// WSPath 是 WebSocket 推送端点路径（默认 /ws）。空表示不启用。
+	WSPath        string
 	NightlyAt     string
 	NightlyFactor float64
 	Journal       bool
 }
+
+// Version 是构建期注入的版本（hello 帧与 MCP Implementation 都用它）。
+var Version = "dev"
 
 // Serve 跑 MCP 服务（stdio 或 http）。
 func Serve(options ServeOptions) error {
@@ -44,6 +50,14 @@ func Serve(options ServeOptions) error {
 	defer func() { _ = runtime.Close() }()
 
 	server := runtime.NewMCPServer()
+	// 推送：ws 端点与 MCP 共用一个进程、一份运行时。
+	pusher := push.New(runtime, server, push.Options{
+		Version: Version,
+		// 命令行客户端用头传 token，所以子协议前缀保持默认。
+	})
+	pusher.Wire()
+	defer pusher.CloseAll()
+
 	ctx := context.Background()
 	if strings.EqualFold(options.Transport, "http") {
 		if !isLoopbackAddr(options.Addr) && runtime.Config.HttpToken == "" {
@@ -57,8 +71,16 @@ func Serve(options ServeOptions) error {
 		} else {
 			log.Printf("astrbox: 警告：HTTP 无鉴权，仅建议本机使用")
 		}
-		log.Printf("astrbox: MCP HTTP listening on %s", options.Addr)
-		return http.ListenAndServe(options.Addr, handler)
+		wsPath := options.WSPath
+		if wsPath == "" {
+			wsPath = "/ws"
+		}
+		// MCP 与 WS 挂在同一个 mux 上：一个端口，两种协议。
+		mux := http.NewServeMux()
+		mux.Handle("/", handler)
+		mux.Handle(wsPath, pusher.Handler(runtime.Config.HttpToken))
+		log.Printf("astrbox: MCP HTTP listening on %s（推送 %s）", options.Addr, wsPath)
+		return http.ListenAndServe(options.Addr, mux)
 	}
 	return server.RunStdio(ctx)
 }
@@ -75,6 +97,7 @@ func RunServe(args []string) error {
 	addr := fs.String("addr", "127.0.0.1:8765", "http 监听地址")
 	nightlyAt := fs.String("nightly-at", "", "夜间衰减时间 HH:MM（空 = 关闭）")
 	nightlyFactor := fs.Float64("nightly-factor", 0.5, "夜间衰减系数（0<factor<1）")
+	wsPath := fs.String("ws-path", "/ws", "WebSocket 推送端点路径（空 = 不启用）")
 	journal := fs.Bool("journal", true, "是否写交互日志")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -83,7 +106,7 @@ func RunServe(args []string) error {
 		DataDir: *dataDir, ScriptsDir: *scriptsDir, StoreKind: *storeKind,
 		ConfigPath: *configPath, EmoteDir: *emoteDir, Transport: *transport,
 		Addr: *addr, NightlyAt: *nightlyAt, NightlyFactor: *nightlyFactor,
-		Journal: *journal,
+		Journal: *journal, WSPath: *wsPath,
 	})
 }
 
