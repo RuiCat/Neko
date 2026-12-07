@@ -18,9 +18,9 @@ NIGHTLY_BIN := bin/astrbox-nightly
 TRAIN_BIN := bin/astrbox-train
 EMOTE_BIN := bin/astrbox-emote
 DATA_BIN := bin/neko-data
-GO_SOURCES := $(shell find cmd config mcp neko persona pipeline runtime store internal vfs -name '*.go')
+GO_SOURCES := $(shell find cmd config mcp ws neko persona pipeline runtime store internal vfs -name '*.go')
 # go.work 里登记的全部模块；根目录没有 go.mod，所以 ./... 不能用，必须逐个模块跑。
-MODULES := config mcp vfs neko store persona pipeline runtime cmd internal
+MODULES := config mcp vfs ws neko store persona pipeline runtime cmd internal
 
 # Design sources and the embedded page tree are build inputs: editing any of
 # them must rebuild the binaries (K6 / C19).

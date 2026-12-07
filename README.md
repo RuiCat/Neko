@@ -16,6 +16,7 @@ go.work
 ├── config/     域词汇配置（所有模块的种子）
 ├── mcp/        MCP 框架层：能力组注册 + 结果约定（零业务依赖）
 ├── vfs/        文件系统接口 + osfs 直通实现（去文件化的接缝）
+├── ws/         推送库：脚本状态与变更，按分区（实体）分发
 ├── neko/       领域层：.neko 语言、实体、引擎、脚本、flow
 ├── store/      持久化：hardstate / journal / sessionboard
 ├── persona/    人格补偿与记忆：gate / memory / learn / blackboard / compensation
