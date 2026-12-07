@@ -476,6 +476,7 @@ Neko/
 | | | | `monitor` `driver` `emote` `chat` `llm` |
 | `cmd/` | 30 | 3778 | 10 个二进制入口 |
 | `internal/` | 1 | 42 | 仅剩 `testutil`（测试辅助） |
+| `mcp/` | 3 | 258 | **MCP 框架层**：能力组注册 + 结果约定（零业务依赖） |
 
 **依赖方向已验证无环**（按 `go list` 实测的组间 import 边）：
 
@@ -531,3 +532,81 @@ test:
 
 换句话说：**这次完成的是「目录与模块边界」，不是「架构分层」**。
 下一步应当从 §7 的阶段 0（`vfs.FS` 接口）开始。
+
+## 11. 已实施：`mcp` 框架层（2026-12-07 续）
+
+### 11.1 拆出了什么
+
+`runtime/mcpserver` 原本混着三件事：Server 结构、工具注册、结果约定。
+第三件已抽成独立的 `mcp` 模块：
+
+```
+mcp/
+├── doc.go       包的定位（对照 net/http 的形状）
+├── result.go    Text / JSON / Fail —— 81 个调用点共用
+└── registry.go  Group / Registry / Bind —— 能力组注册与开关
+```
+
+**它零业务依赖**，实测 import 只有：
+
+```
+encoding/json   fmt   sort   github.com/modelcontextprotocol/go-sdk/mcp
+```
+
+这条是硬规则：框架不认识「实体」「脚本」「记忆」，工具以
+`RegisterFunc`（`func(*sdk.Server)`）的形式交给它，框架只负责
+「装哪些组」。
+
+### 11.2 能力组已可开关
+
+`runtime/mcpserver` 的 `MCPServer()` 现在走注册表：
+
+```go
+func (s *Server) Registry() *nekomcp.Registry {
+    reg := nekomcp.NewRegistry()
+    reg.AddGroup(nekomcp.GroupEngine,   "entity",        s.addEntityTools)
+    reg.AddGroup(nekomcp.GroupEngine,   "state_machine", s.addStateMachineTools)
+    reg.AddGroup(nekomcp.GroupScript,   "script",        s.addScriptTools)
+    reg.AddGroup(nekomcp.GroupPersona,  "training",      s.addTrainingTools)
+    reg.AddGroup(nekomcp.GroupPipeline, "flow",          s.addFlowTool)
+    reg.AddGroup(nekomcp.GroupHost,     "emote",         s.addEmoteTools)
+    ...
+}
+```
+
+**工具函数体一行没改**——每个 `addXxxTools` 只是被贴上了组标签。
+这是有意的：能力组是「装哪些」，不该牵动「装什么」。
+
+实测开关生效：
+
+| 装配 | 工具数 |
+|---|---|
+| 全部（默认） | 31 |
+| 只 `engine` | 14 |
+| `engine`+`script` | 20 |
+| `engine`+`pipeline` | 21 |
+
+`cmd/astrbox-mcp` 的 e2e 断言（`want 31`）仍然通过，说明默认行为未变。
+
+### 11.3 未知组会报错而不是静默
+
+```go
+if _, err := reg.Bind(nil, Group("不存在的组")); err == nil {
+    // 不会被通过
+}
+```
+
+组名写错必须炸出来。静默少装一组的表现是「服务起来了但少了十个工具」，
+比直接报错难查得多。
+
+### 11.4 顺带发现的一个坑
+
+SDK 用**工具名**做主键。我第一版测试里两组都从 `t0` 开始命名，
+结果 5 个工具只剩 3 个——同名被静默合并。这说明能力组之间不能有重名工具，
+将来做「按组覆盖」时要注意。
+
+### 11.5 还没做的
+
+- `mcpserver` 的 `Server` 结构仍持有 25 个字段、直接访问私有状态；
+  真正的「工具包各自独立」需要先把它拆成一个导出的 `Deps` 或 `Scope` 接口。
+- `ws` 库、Principal/Resolver、VFS、数据库都还没开始。

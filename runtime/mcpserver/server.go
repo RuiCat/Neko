@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/RuiCat/Neko/config"
+	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/neko/diagnostics"
 	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/entity"
@@ -149,28 +150,56 @@ func (s *Server) SetContextDriver(contextDriver *driver.Driver) { s.contextDrive
 // EnableContextTools registers context_list/context_send in this server.
 func (s *Server) EnableContextTools() { s.contextTools = true }
 
-// MCPServer constructs and registers every tool.
-func (s *Server) MCPServer() *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "astrbox", Version: "1.0.0"}, nil)
-	s.addEntityTools(server)
-	s.addStateMachineTools(server)
-	s.addFlowTool(server)
-	s.addScriptTools(server)
-	s.addScriptFileTools(server)
-	s.addDiagnosticsTools(server)
-	s.addInventoryTool(server)
-	s.addStatsTool(server)
-	s.addSnapshotTool(server)
-	s.addEventLogTool(server)
-	s.addObservationTool(server)
-	s.addWorldClockTool(server)
-	s.addOpsTools(server)
-	s.addTrainingTools(server)
-	s.addEmoteTools(server)
+// Registry builds the capability registry: which tool sets exist and which
+// group each belongs to. Tool bodies are untouched — each entry is the same
+// addXxxTools function as before, now labelled with a group so a caller can
+// expose a subset.
+//
+// Groups follow docs/architecture-restructure.md §3.6:
+//
+//	engine   实体/状态/时钟/tick/观测/诊断——任何宿主都需要
+//	script   .neko 脚本的读写与校验
+//	persona  门控与训练
+//	pipeline nightly/candidates/repair/flow
+//	host     宿主专用（跨上下文、表情）
+func (s *Server) Registry() *nekomcp.Registry {
+	reg := nekomcp.NewRegistry()
+	reg.AddGroup(nekomcp.GroupEngine, "entity", s.addEntityTools)
+	reg.AddGroup(nekomcp.GroupEngine, "state_machine", s.addStateMachineTools)
+	reg.AddGroup(nekomcp.GroupEngine, "diagnostics", s.addDiagnosticsTools)
+	reg.AddGroup(nekomcp.GroupEngine, "inventory", s.addInventoryTool)
+	reg.AddGroup(nekomcp.GroupEngine, "stats", s.addStatsTool)
+	reg.AddGroup(nekomcp.GroupEngine, "snapshot", s.addSnapshotTool)
+	reg.AddGroup(nekomcp.GroupEngine, "event_log", s.addEventLogTool)
+	reg.AddGroup(nekomcp.GroupEngine, "observation", s.addObservationTool)
+	reg.AddGroup(nekomcp.GroupEngine, "world_clock", s.addWorldClockTool)
+	reg.AddGroup(nekomcp.GroupScript, "script", s.addScriptTools)
+	reg.AddGroup(nekomcp.GroupScript, "script_file", s.addScriptFileTools)
+	reg.AddGroup(nekomcp.GroupPersona, "training", s.addTrainingTools)
+	reg.AddGroup(nekomcp.GroupPipeline, "flow", s.addFlowTool)
+	reg.AddGroup(nekomcp.GroupPipeline, "ops", s.addOpsTools)
+	reg.AddGroup(nekomcp.GroupHost, "emote", s.addEmoteTools)
 	if s.contextTools {
-		s.addContextTools(server)
+		reg.AddGroup(nekomcp.GroupHost, "context", s.addContextTools)
+	}
+	return reg
+}
+
+// MCPServer constructs and registers every tool (all groups enabled).
+func (s *Server) MCPServer() *mcp.Server {
+	server, err := s.Registry().Bind(nil)
+	if err != nil {
+		// Bind 只在能力组名字写错时失败；那是编译期就该发现的问题，
+		// 落到运行期说明代码被改坏了，直接 panic 比返回半残的 server 好。
+		panic("mcpserver: " + err.Error())
 	}
 	return server
+}
+
+// MCPServerWithGroups constructs a server exposing only the given groups;
+// an empty list means all of them.
+func (s *Server) MCPServerWithGroups(groups ...nekomcp.Group) (*mcp.Server, error) {
+	return s.Registry().Bind(nil, groups...)
 }
 
 // RunStdio serves the MCP protocol over stdin/stdout.
@@ -178,21 +207,13 @@ func (s *Server) RunStdio(ctx context.Context) error {
 	return s.MCPServer().Run(ctx, &mcp.StdioTransport{})
 }
 
-func textResult(text string) (*mcp.CallToolResult, any, error) {
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
-}
-
-func jsonResult(value any) (*mcp.CallToolResult, any, error) {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return textResult("❌ 序列化失败: " + err.Error())
-	}
-	return textResult(string(raw))
-}
-
-func fail(format string, args ...any) (*mcp.CallToolResult, any, error) {
-	return textResult("❌ " + fmt.Sprintf(format, args...))
-}
+// 结果约定由 mcp 框架包实现（nekomcp.Text/JSON/Fail）。这里保留同名的薄别名，
+// 是为了让 81 个既有调用点不必改动；新代码请直接用 nekomcp。
+var (
+	textResult = nekomcp.Text
+	jsonResult = nekomcp.JSON
+	fail       = nekomcp.Fail
+)
 
 type entityGetArgs struct {
 	Entity      string `json:"entity" jsonschema:"实体ID（例如某个角色或场景的 id）"`
