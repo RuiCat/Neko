@@ -42,6 +42,33 @@ func (s *Server) workspaceOf(ctx context.Context) (*workspace.Workspace, error) 
 	return ws, nil
 }
 
+// workspaceFor 取一个工作区：entityID 为空时是自己，否则是别人。
+//
+// 读别人的工作区要管理权限。这不是为了保密（消息本来就是要送达的），
+// 而是避免一把只该管自己的凭据顺手翻遍所有角色的私聊——那正是「角色之间
+// 数据互不可见」要挡住的事。运维排查（比如「消息明明发出去了，对方怎么
+// 没收到」）用 admin 凭据来做。
+func (s *Server) workspaceFor(ctx context.Context, entityID string) (*workspace.Workspace, error) {
+	target := strings.TrimSpace(entityID)
+	if target == "" {
+		return s.workspaceOf(ctx)
+	}
+	principal, ok := nekomcp.PrincipalFrom(ctx)
+	if !ok {
+		return nil, errors.New("缺少身份信息")
+	}
+	if target != principal.Entity && !principal.Admin {
+		return nil, fmt.Errorf("读 %s 的工作区需要管理权限（这把凭据绑定的是 %s）", target, principal.Entity)
+	}
+	if s.workspaces == nil {
+		return nil, errors.New("工作区未启用")
+	}
+	ws := s.workspaces.For(target)
+	// 注意这里**不**调 Ensure：查别人的信箱不该顺手把对方的工作区
+	// 目录建出来，那是写操作。目录不存在时 read 会自然返回空。
+	return ws, nil
+}
+
 // entityOf 取当前连接绑定的实体 id。
 func entityOf(ctx context.Context) string {
 	principal, ok := nekomcp.PrincipalFrom(ctx)
@@ -290,9 +317,10 @@ func (s *Server) addMemoryTools(server *sdk.Server) {
 		Name:        "memory_list",
 		Description: "按重要度与时间列出自己的全部记忆。",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, args struct {
-		Limit int `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+		Limit  int    `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+		Entity string `json:"entity,omitempty" jsonschema:"读哪个实体的发件箱；留空表示自己。查别人的需要管理权限"`
 	}) (*sdk.CallToolResult, any, error) {
-		ws, err := s.workspaceOf(ctx)
+		ws, err := s.workspaceFor(ctx, args.Entity)
 		if err != nil {
 			return fail("%s", err)
 		}
@@ -445,8 +473,9 @@ type talkSendArgs struct {
 
 // talkInboxArgs 是 talk_inbox 的参数。
 type talkInboxArgs struct {
-	Limit    int  `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
-	MarkRead bool `json:"mark_read,omitempty" jsonschema:"true 表示读的同时标记已读"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+	MarkRead bool   `json:"mark_read,omitempty" jsonschema:"填 true 表示读的同时标记已读"`
+	Entity   string `json:"entity,omitempty" jsonschema:"读哪个实体的信箱；留空表示自己。查别人的需要管理权限"`
 }
 
 func (s *Server) addTalkTools(server *sdk.Server) {
@@ -469,10 +498,11 @@ func (s *Server) addTalkTools(server *sdk.Server) {
 	})
 
 	sdk.AddTool(server, &sdk.Tool{
-		Name:        "talk_inbox",
-		Description: "读自己收到的消息，最新的在前。",
+		Name: "talk_inbox",
+		Description: "读收到的消息，最新的在前。默认读自己；查别人的信箱需要管理权限" +
+			"（运维排查时用得到：消息确实写进了对方 inbox，但对方不在线就读不到）。",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, args talkInboxArgs) (*sdk.CallToolResult, any, error) {
-		ws, err := s.workspaceOf(ctx)
+		ws, err := s.workspaceFor(ctx, args.Entity)
 		if err != nil {
 			return fail("%s", err)
 		}
@@ -498,11 +528,12 @@ func (s *Server) addTalkTools(server *sdk.Server) {
 
 	sdk.AddTool(server, &sdk.Tool{
 		Name:        "talk_outbox",
-		Description: "读自己发出去的消息，最新的在前。",
+		Description: "读发出的消息，最新的在前。默认读自己；查别人的需要管理权限。",
 	}, func(ctx context.Context, req *sdk.CallToolRequest, args struct {
-		Limit int `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+		Limit  int    `json:"limit,omitempty" jsonschema:"最多返回几条（默认 20）"`
+		Entity string `json:"entity,omitempty" jsonschema:"读哪个实体的发件箱；留空表示自己。查别人的需要管理权限"`
 	}) (*sdk.CallToolResult, any, error) {
-		ws, err := s.workspaceOf(ctx)
+		ws, err := s.workspaceFor(ctx, args.Entity)
 		if err != nil {
 			return fail("%s", err)
 		}
