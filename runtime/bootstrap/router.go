@@ -11,11 +11,14 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 
 	"github.com/RuiCat/Neko/config"
+	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/neko/entity"
 	"github.com/RuiCat/Neko/store/router"
 	"github.com/RuiCat/Neko/store/sqlite"
@@ -161,4 +164,31 @@ func copyTemplates(cfg config.Config, global, own entity.Store) {
 			own.SetTemplateParents(typeName, parents)
 		}
 	}
+}
+
+// headerResolver turns请求头 into a Principal, verifying the key against the
+// configured http_token when one is set.
+//
+// 只在 http_token 非空时校验：单机/stdio 部署不配 token，不该被强制认证。
+// Peer 记成实体的名字而不是明钥——日志与 journal 里不该出现凭据。
+func headerResolver() nekomcp.Resolver {
+	return nekomcp.ResolverFunc(func(ctx context.Context, header http.Header) (nekomcp.Principal, error) {
+		principal, _ := nekomcp.HeaderPrincipal(ctx, header)
+		if token := strings.TrimSpace(config.Current().HttpToken); token != "" {
+			provided := strings.TrimSpace(header.Get(nekomcp.HeaderKey))
+			if provided == "" {
+				// 没带 key 的连接不拒绝：它只是没绑定实体，走并集视图。
+				return principal, nil
+			}
+			if provided != token {
+				return nekomcp.Principal{}, fmt.Errorf("key 不匹配")
+			}
+			// 别把明钥留在 Principal 里。
+			principal.Peer = principal.Entity
+			if principal.Peer == "" {
+				principal.Peer = "token"
+			}
+		}
+		return principal, nil
+	})
 }

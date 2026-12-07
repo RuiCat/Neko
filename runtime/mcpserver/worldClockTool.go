@@ -78,7 +78,7 @@ func (s *Server) addWorldClockTool(server *mcp.Server) {
 			if err != nil {
 				return err
 			}
-			if err := s.store.Save(); err != nil {
+			if err := s.resolveStore(ctx).Save(); err != nil {
 				return fmt.Errorf("保存失败: %w", err)
 			}
 			return nil

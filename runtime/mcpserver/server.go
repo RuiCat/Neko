@@ -25,6 +25,7 @@ import (
 	"github.com/RuiCat/Neko/runtime/emote"
 	"github.com/RuiCat/Neko/store/hardstate"
 	"github.com/RuiCat/Neko/store/journal"
+	"github.com/RuiCat/Neko/store/router"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -82,6 +83,12 @@ type Server struct {
 	opsDeps ops.Deps
 	// emoteClient answers emote_find; bootstrap wires it from the runtime.
 	emoteClient *emote.Client
+	// router owns the 全局库 ⊕ 实体库 split. nil means "one store" (the
+	// historical single-library behaviour); resolveStore falls back to s.store.
+	router *router.Router
+	// resolver turns request headers into a Principal. nil means "no auth":
+	// every connection sees the union view (stdio, single-user deployments).
+	resolver nekomcp.Resolver
 }
 
 // New builds an MCP server over an initialized store, engine and registry.
@@ -193,6 +200,11 @@ func (s *Server) MCPServer() *mcp.Server {
 		// 落到运行期说明代码被改坏了，直接 panic 比返回半残的 server 好。
 		panic("mcpserver: " + err.Error())
 	}
+	// 认证中间件：把请求头解析成 Principal 放进 ctx，工具据此取自己的库。
+	// 没装 resolver 时不加中间件，行为与历史一致。
+	if s.resolver != nil {
+		server.AddReceivingMiddleware(nekomcp.AuthMiddleware(s.resolver))
+	}
 	return server
 }
 
@@ -247,7 +259,10 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		Name:        "entity_state_get",
 		Description: "读取实体状态值；不填 path 返回完整数据。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args entityGetArgs) (*mcp.CallToolResult, any, error) {
-		ent := s.store.Get(args.Entity)
+		if err := s.checkEntityAccess(ctx, args.Entity); err != nil {
+			return fail("%s", err)
+		}
+		ent := s.resolveStore(ctx).Get(args.Entity)
 		if ent == nil {
 			return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs()))
 		}
@@ -271,7 +286,10 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		if err != nil {
 			return fail("%s", err)
 		}
-		paths, err := s.WriteEntityPaths(args.Entity, values, hardstate.SOURCE_MCP)
+		if accessErr := s.checkEntityAccess(ctx, args.Entity); accessErr != nil {
+			return fail("%s", accessErr)
+		}
+		paths, err := s.writeEntityPathsIn(s.resolveStore(ctx), args.Entity, values, hardstate.SOURCE_MCP)
 		if err != nil {
 			if errors.Is(err, ErrEntityMissing) {
 				return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs()))
@@ -285,7 +303,7 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		Name:        "entity_query",
 		Description: "查询实体：类型通配 / by id / key:查询 / 字段值查询。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args entityQueryArgs) (*mcp.CallToolResult, any, error) {
-		entities, err := s.store.Query(args.Query)
+		entities, err := s.resolveStore(ctx).Query(args.Query)
 		if err != nil {
 			return fail("查询失败: %s", err)
 		}
@@ -339,7 +357,10 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		if entityID == "" {
 			return fail("缺少 entity")
 		}
-		if err := s.DeleteEntity(entityID); err != nil {
+		if accessErr := s.checkEntityAccess(ctx, entityID); accessErr != nil {
+			return fail("%s", accessErr)
+		}
+		if err := s.deleteEntityIn(s.resolveStore(ctx), entityID); err != nil {
 			if errors.Is(err, ErrEntityMissing) {
 				return fail("实体 '%s' 不存在。可用: %s", entityID, jsonString(s.entityIDs()))
 			}

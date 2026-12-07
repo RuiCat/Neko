@@ -1,0 +1,115 @@
+// principal.go turns request headers into a connection identity and puts it in
+// the request context.
+//
+// 连接的「身份」与「绑定实体」来自 HTTP 头，不是每次调用的参数——这是数据
+// 读取能被约束的前提：工具拿到的实体由握手决定，调用方无法自己指定。
+//
+// 框架层只知道字符串，不知道「实体」是什么：
+//
+//	X-Neko-Key     → Principal.Peer    调用方身份（key 的 id，不是明钥）
+//	X-Neko-Entity  → Principal.Entity  绑定实体
+//
+// 把 Entity 换成「某个数据库的视图」是业务侧 Resolver 的实现细节。
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	// HeaderKey carries the caller identity.
+	HeaderKey = "X-Neko-Key"
+	// HeaderEntity carries the bound entity for this connection.
+	HeaderEntity = "X-Neko-Entity"
+)
+
+// Principal is who is calling and what they are bound to.
+type Principal struct {
+	// Peer is the caller identity (a key id, never the secret).
+	Peer string
+	// Entity is the entity this connection is bound to. 空串表示没有绑定，
+	// 这时工具走默认作用域（单机模式，与历史行为一致）。
+	Entity string
+	// Scopes limits which tool groups this caller may use. Empty means all.
+	Scopes []string
+}
+
+// HasEntity reports whether the connection is bound to an entity.
+func (p Principal) HasEntity() bool { return strings.TrimSpace(p.Entity) != "" }
+
+// Allows reports whether one tool group is permitted. 空 Scopes 表示不限制。
+func (p Principal) Allows(group string) bool {
+	if len(p.Scopes) == 0 {
+		return true
+	}
+	for _, scope := range p.Scopes {
+		if scope == group {
+			return true
+		}
+	}
+	return false
+}
+
+// Resolver maps request headers to a Principal. 业务侧实现它：认哪些 key、
+// 每把 key 绑哪个实体，都是配置/数据库的事，不是框架的事。
+type Resolver interface {
+	Resolve(ctx context.Context, header http.Header) (Principal, error)
+}
+
+// ResolverFunc adapts a function to Resolver.
+type ResolverFunc func(context.Context, http.Header) (Principal, error)
+
+// Resolve implements Resolver.
+func (f ResolverFunc) Resolve(ctx context.Context, header http.Header) (Principal, error) {
+	return f(ctx, header)
+}
+
+// principalKey is the context key type (unexported so nothing collides).
+type principalKey struct{}
+
+// WithPrincipal returns a context carrying p.
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
+// PrincipalFrom reads the Principal installed by AuthMiddleware.
+func PrincipalFrom(ctx context.Context) (Principal, bool) {
+	value, ok := ctx.Value(principalKey{}).(Principal)
+	return value, ok
+}
+
+// AuthMiddleware parses the request headers into a Principal and installs it in
+// the context before the tool handler runs.
+//
+// 没有 header 的连接（stdio）不会被拒绝：它没有 Principal，工具走默认作用域。
+// 拒绝与否是业务侧的决定（Resolver 返回 error 即可），框架不预设策略。
+func AuthMiddleware(resolver Resolver) sdk.Middleware {
+	return func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			if resolver != nil {
+				if extra := req.GetExtra(); extra != nil && extra.Header != nil {
+					principal, err := resolver.Resolve(ctx, extra.Header)
+					if err != nil {
+						return nil, fmt.Errorf("认证失败: %w", err)
+					}
+					ctx = WithPrincipal(ctx, principal)
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+// HeaderPrincipal is the default resolver: it reads the two headers verbatim and
+// trusts them. 只适合单机或已由外层代理鉴权的部署——它不做任何校验。
+func HeaderPrincipal(_ context.Context, header http.Header) (Principal, error) {
+	return Principal{
+		Peer:   strings.TrimSpace(header.Get(HeaderKey)),
+		Entity: strings.TrimSpace(header.Get(HeaderEntity)),
+	}, nil
+}
