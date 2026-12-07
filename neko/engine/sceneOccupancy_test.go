@@ -135,3 +135,43 @@ func writeListEquals(raw any, want []any) bool {
 	}
 	return true
 }
+
+// TestOccupancyIncludesTypedScenes 固定一个曾经让多角色互相看不见的缺陷：
+// `@实例 客厅 [场景]` 建出来的场景 Type 为空、类型只在 Types 里，
+// 只认 Type 的判定会把它整个跳过，于是在场名单永远是空的。
+func TestOccupancyIncludesTypedScenes(t *testing.T) {
+	store := entity.NewStore(t.TempDir())
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	previous := config.Current()
+	defer func() { _ = config.Set(previous) }()
+	cfg := previous
+	cfg.SceneOccupancyField = "在场"
+	cfg.CurrentScenePath = "位置.场景"
+	if err := config.Set(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// 场景用组合类型建（Type 留空），这正是内容层 apply 的产物。
+	if _, err := store.CreateWithTypes("客厅", []string{"场景"}, map[string]any{
+		"场景ID": "客厅", "名称": "客厅",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateWithTypes("角色:猫猫", []string{"角色基础"},
+		map[string]any{"位置": map[string]any{"场景": "客厅"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	machine := New(store)
+	machine.Tick("")
+
+	raw, ok := store.Get("客厅").GetOrNone("在场").([]any)
+	if !ok || len(raw) != 1 {
+		t.Fatalf("客厅在场名单应为 [角色:猫猫]，实际 %#v", store.Get("客厅").GetOrNone("在场"))
+	}
+	if raw[0] != "角色:猫猫" {
+		t.Fatalf("在场名单内容错误: %#v", raw)
+	}
+}

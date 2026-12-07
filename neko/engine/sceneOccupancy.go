@@ -14,6 +14,26 @@ import (
 // sceneTypeName is the entity type of scene entities.
 const sceneTypeName = "场景"
 
+// isSceneEntity reports whether an entity is a scene.
+//
+// 必须同时看 Type 与 Types：`@实例 客厅 [场景]` 建出来的实体 Type 是空的，
+// 类型只写在 Types 里。只看 Type 会让所有内容层场景都同步不了在场名单，
+// 而症状是「两个角色明明在同一个房间，彼此都看不见对方」，极难归因。
+func isSceneEntity(ent *entity.Entity) bool {
+	if ent == nil {
+		return false
+	}
+	if ent.Type == sceneTypeName {
+		return true
+	}
+	for _, typeName := range ent.Types {
+		if typeName == sceneTypeName {
+			return true
+		}
+	}
+	return false
+}
+
 // reconcileSceneOccupancy derives each scene's occupant ids from every actor's
 // current-scene field and writes the lists that changed. It runs at the end of a
 // tick: the tick's write listeners observe these writes, so the event board
@@ -37,7 +57,7 @@ func (m *StateMachine) reconcileSceneOccupancy() {
 		sort.Strings(occupants[sceneID])
 	}
 	for _, scene := range m.store.ListAll() {
-		if scene.Type != sceneTypeName {
+		if !isSceneEntity(scene) {
 			continue
 		}
 		ids := occupants[scene.ID]
