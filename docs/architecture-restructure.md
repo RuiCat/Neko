@@ -1209,3 +1209,114 @@ func main() {
 `train` 是训练、`chat`/`context` 是调试入口。
 
 要并入的话路径已铺好：搬到 `runtime/cli/<name>`、加一行 `commands` 注册。
+
+## 18. 已实施：9 个子命令 + principals 配置 + 运行态项目
+
+### 18.1 `neko-mcp` 收齐 9 个子命令
+
+```
+serve   data   chat   context   emote   metrics   nightly   replay   train
+```
+
+七个工具类命令搬到 `runtime/cli/<name>`，旧二进制全部退化成三行包装。
+`exitCode()` 适配器把「返回退出码」的老入口转成 error，不用改每个命令的
+错误打印逻辑。
+
+`cmd/` 目录现在全部是薄包装（最大 19 行），逻辑都在库里。
+
+### 18.2 principals：认证之后按 key 授权
+
+`config.json` 新增一张表：
+
+```json
+"principals": [
+  {"key": "panel",  "name": "面板", "entity": "角色:猫猫", "scopes": ["engine"]},
+  {"key": "dsh",    "name": "DSH",  "entity": "角色:猫猫"},
+  {"key": "ops",    "name": "运维", "scopes": ["pipeline"]}
+]
+```
+
+| 字段 | 含义 |
+|---|---|
+| `key` | 调用方在 `X-Neko-Key` 里带的凭据 |
+| `name` | 填进 `Principal.Peer`（**不存明钥**） |
+| `entity` | 默认绑定的实体（连接头优先） |
+| `scopes` | 允许的工具组，空 = 全部 |
+
+**「配了表但 key 不在表里 → 拒绝」**。反过来写（不在表里就放行）会让
+漏配一把 key 变成万能钥匙，这是最容易犯的错。
+
+没配 principals 时退回单 token 模式，历史行为不变。
+
+### 18.3 顺带修：对外监听只认 http_token
+
+```go
+// 之前：只用 principals 的部署会被误拦
+if !isLoopbackAddr(addr) && cfg.HttpToken == "" { 拒绝 }
+// 现在
+if !isLoopbackAddr(addr) && !cfg.HasAuth() { 拒绝 }
+```
+
+`HasAuth()` = 有 token 或有 principals。另外加了 `PrincipalMiddleware`：
+按表校验 key，具体权限仍由 mcp 中间件链的 `headerResolver` 决定。
+
+### 18.4 顺带修：`state_machine_tick` 无法推进代谢
+
+工具把 `TickOptions{}` 写死了，所以 MCP 客户端调 `world_clock` 推进时间后，
+时钟走了、饱食却一动不动——因为代谢是按「本 tick 实际推进的分钟数」结算的。
+
+补了 `advance_minutes` 参数并写进工具描述。
+
+**踩了一个坑**：给它写 jsonschema 时写了「（0=不推进时钟）」，SDK 把 `0=`
+当成表达式，`AddTool` 直接 panic。而且 panic 发生在**请求到达时**（Bind 是
+懒加载），服务看着启动成功，一调工具就空响应。加了
+`TestToolArgTagsAreParseable` 固定住：tag 里除了白名单关键词，不允许出现 `x=值`。
+
+### 18.5 运行态项目：env-1207-1956-0c539fd2
+
+猫猫的数据放在独立的隔离环境里，**不进仓库、不发布**。
+
+```
+/srv/workspaces/env-1207-1956-0c539fd2/
+├── bin/neko-mcp            二进制（源码不进环境）
+├── scripts/                内核脚本
+├── content/                内容层：猫猫 / 房子 / 世界（本机私有）
+└── data/
+    ├── config.json         principals 表
+    ├── world.db            全局库（场景、世界）
+    └── entities/角色_x003a_猫猫.db   猫猫自己的库
+```
+
+**端口 233 的落地方式**：容器以非 root 运行，绑不了 1024 以下的端口，
+sbx 也不支持给已有容器加端口映射。所以服务留在容器里监听 9233
+（保持隔离），宿主机用一个 60 行的 python TCP 转发把 233 接过来。
+
+### 18.6 实测
+
+鉴权分级：
+
+```
+不带 key            → 401
+未注册 key          → 401
+cat-readonly        → 200
+```
+
+工具组限制：
+
+```
+cat-readonly + stats       → 成功
+cat-readonly + nightly_run → 工具 "nightly_run" 属于 "pipeline" 组，不在 [engine] 允许范围内
+```
+
+猫猫状态（绑定 `X-Neko-Entity: 角色:猫猫`）：
+
+```
+基础.名字=猫猫  基础.种族=猫娘  位置.场景=客厅
+起点   饱食=82  饥饿=0   疲劳=5   时段=傍晚
+tick1  饱食=82  饥饿=18  疲劳=8   时段=深夜  命中=睡觉  请求=睡觉
+tick2  饱食=39  饥饿=61  疲劳=11  时段=凌晨            请求=饿
+tick3  饱食=19  饥饿=81  疲劳=14  时段=凌晨            请求=饿
+tick4  饱食=9   饥饿=91  疲劳=17  时段=清晨  命中=洗漱  请求=饿
+```
+
+代谢、日程、兜底请求三条链在真实进程 + 真实网络路径上全部成立。

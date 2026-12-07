@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
 	"github.com/RuiCat/Neko/runtime/push"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -60,15 +61,24 @@ func Serve(options ServeOptions) error {
 
 	ctx := context.Background()
 	if strings.EqualFold(options.Transport, "http") {
-		if !isLoopbackAddr(options.Addr) && runtime.Config.HttpToken == "" {
-			return fmt.Errorf("拒绝在非回环地址 %s 上无 token 启动 HTTP；请配置 http_token 或绑定 127.0.0.1", options.Addr)
+		// 对外监听必须配了某种凭据：单 token 或 principals 表都算。
+		// 只看 http_token 的话，只用 principals 的部署会被误拦。
+		if !isLoopbackAddr(options.Addr) && !runtime.Config.HasAuth() {
+			return fmt.Errorf("拒绝在非回环地址 %s 上无凭据启动 HTTP；请配置 http_token 或 principals，或绑定 127.0.0.1", options.Addr)
 		}
 		var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 			return server.MCPServer()
 		}, nil)
-		if runtime.Config.HttpToken != "" {
+		switch {
+		case runtime.Config.HttpToken != "":
 			handler = TokenMiddleware(handler, runtime.Config.HttpToken)
-		} else {
+		case len(runtime.Config.Principals) > 0:
+			// 按 principals 表校验：key 必须在表里。
+			// 认证在中间件层还会再走一遍（headerResolver），这里只是把
+			// 没带 key 的连接挡在门外，省得每个工具都判一次。
+			handler = PrincipalMiddleware(handler, runtime.Config)
+			log.Printf("astrbox: HTTP 按 principals 表鉴权（%d 把 key）", len(runtime.Config.Principals))
+		default:
 			log.Printf("astrbox: 警告：HTTP 无鉴权，仅建议本机使用")
 		}
 		wsPath := options.WSPath
@@ -155,6 +165,28 @@ func TokenMiddleware(next http.Handler, token string) http.Handler {
 			// 与旧实现一致：告诉客户端用 Bearer。
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// PrincipalMiddleware 按 principals 表校验 X-Neko-Key。
+//
+// 与 TokenMiddleware 的区别：这里可能有多把 key，且每把权限不同。
+// 具体权限（Scopes / Entity）由 mcp 中间件链里的 headerResolver 决定，
+// 这一层只负责「没带 key 或 key 不在表里 → 401」。
+func PrincipalMiddleware(next http.Handler, cfg config.Config) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		provided := strings.TrimSpace(r.Header.Get("X-Neko-Key"))
+		if provided == "" {
+			w.Header().Set("WWW-Authenticate", "X-Neko-Key")
+			http.Error(w, "unauthorized: 缺少 X-Neko-Key", http.StatusUnauthorized)
+			return
+		}
+		if _, found := cfg.PrincipalByKey(provided); !found {
+			w.Header().Set("WWW-Authenticate", "X-Neko-Key")
+			http.Error(w, "unauthorized: key 未注册", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -216,8 +216,36 @@ func copyTemplates(cfg config.Config, global, own entity.Store) {
 func headerResolver() nekomcp.Resolver {
 	return nekomcp.ResolverFunc(func(ctx context.Context, header http.Header) (nekomcp.Principal, error) {
 		principal, _ := nekomcp.HeaderPrincipal(ctx, header)
-		if token := strings.TrimSpace(config.Current().HttpToken); token != "" {
-			provided := strings.TrimSpace(header.Get(nekomcp.HeaderKey))
+		cfg := config.Current()
+		provided := strings.TrimSpace(header.Get(nekomcp.HeaderKey))
+
+		// ① 配了 principals：key 必须在表里，权限按表来。
+		//    「不在表里就拒绝」比「不在表里就放行」安全——否则漏配一把
+		//    key 会变成万能钥匙。
+		if len(cfg.Principals) > 0 {
+			if provided == "" {
+				// 没带 key：允许（stdio 单机、面板只读），但没有任何组权限。
+				return principal, nil
+			}
+			rule, found := cfg.PrincipalByKey(provided)
+			if !found {
+				return nekomcp.Principal{}, fmt.Errorf("key 未注册")
+			}
+			out := nekomcp.Principal{Peer: rule.Name, Scopes: rule.Scopes}
+			if out.Peer == "" {
+				out.Peer = rule.Entity
+			}
+			// 连接头指定的实体优先，其次才是这把 key 的默认实体。
+			if principal.Entity != "" {
+				out.Entity = principal.Entity
+			} else {
+				out.Entity = rule.Entity
+			}
+			return out, nil
+		}
+
+		// ② 没配 principals：退回单 token 模式（历史行为）。
+		if token := strings.TrimSpace(cfg.HttpToken); token != "" {
 			if provided == "" {
 				// 没带 key 的连接不拒绝：它只是没绑定实体，走并集视图。
 				return principal, nil

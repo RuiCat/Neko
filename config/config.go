@@ -21,6 +21,14 @@ type Config struct {
 	DefaultStateSubgroup string `json:"default_state_subgroup"`
 	// HttpToken protects the HTTP transport (empty = no auth).
 	HttpToken string `json:"http_token"`
+	// Principals 把一把 key 映射成它能做什么。
+	//
+	// 空表示「不分权」：带了 http_token 的连接拿到全部组与并集视图。
+	// 非空时，key 必须在列表里，且 Scopes 决定它能调哪些工具组（空 = 全部）。
+	//
+	// 这是「认证之后还要授权」的配置面：认证判断 key 对不对，这里决定
+	// 这个 key 该不该调某个工具。
+	Principals []PrincipalRule `json:"principals"`
 	// GlobalEntities are referenced without the {e} prefix.
 	GlobalEntities []string `json:"global_entities"`
 	// DefaultScene receives emit operations without an explicit scene.
@@ -195,6 +203,9 @@ func (c Config) Validate() error {
 	if c.SceneOccupancyField != "" && invalidPath(c.SceneOccupancyField) {
 		return fmt.Errorf("scene_occupancy_field '%s' 不是合法的点分路径", c.SceneOccupancyField)
 	}
+	if err := c.ValidatePrincipals(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -267,4 +278,57 @@ func (c Config) NormalizePath(path string) string {
 		path = c.DefaultStateSubgroup + "." + path[len("身体."):]
 	}
 	return path
+}
+
+// PrincipalRule 是一条 key → 权限的映射。
+type PrincipalRule struct {
+	// Key 是调用方在 X-Neko-Key 头里带的凭据。
+	Key string `json:"key"`
+	// Name 是给人看的名字（填进 Principal.Peer，不会泄露 key）。
+	Name string `json:"name"`
+	// Entity 是这把 key 默认绑定的实体（空 = 不绑定，走并集视图）。
+	Entity string `json:"entity"`
+	// Scopes 是允许的工具组（engine / script / persona / pipeline / host）。
+	// 空表示全部允许。
+	Scopes []string `json:"scopes"`
+}
+
+// HasAuth 报告是否配置了任何凭据（单 token 或 principals 表）。
+func (c Config) HasAuth() bool {
+	return strings.TrimSpace(c.HttpToken) != "" || len(c.Principals) > 0
+}
+
+// PrincipalByKey 按 key 查出规则。第二返回值表示是否找到。
+func (c Config) PrincipalByKey(key string) (PrincipalRule, bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return PrincipalRule{}, false
+	}
+	for _, rule := range c.Principals {
+		if strings.TrimSpace(rule.Key) == key {
+			return rule, true
+		}
+	}
+	return PrincipalRule{}, false
+}
+
+// ValidatePrincipals 检查 principals 配置自身是否一致。
+func (c Config) ValidatePrincipals() error {
+	seen := map[string]string{}
+	for index, rule := range c.Principals {
+		key := strings.TrimSpace(rule.Key)
+		if key == "" {
+			return fmt.Errorf("principals[%d]: key 不能为空", index)
+		}
+		if previous, exists := seen[key]; exists {
+			return fmt.Errorf("principals[%d]: key 与 %q 重复", index, previous)
+		}
+		seen[key] = key
+		for _, scope := range rule.Scopes {
+			if strings.TrimSpace(scope) == "" {
+				return fmt.Errorf("principals[%d]: scopes 里有空值", index)
+			}
+		}
+	}
+	return nil
 }
