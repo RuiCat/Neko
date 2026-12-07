@@ -12,8 +12,10 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -57,7 +59,7 @@ func buildRouter(global entity.Store, dataDir, storeKind string) (*router.Router
 		return own, nil
 	})
 
-	// 把启动时已经在全局库里的本地实体搬进各自的库。
+	// 把已经在全局库里的本地实体搬进各自的库（旧库迁移路径）。
 	for _, ent := range global.ListAll() {
 		if isGlobalEntity(cfg, ent.ID, ent.Type) {
 			continue
@@ -66,7 +68,47 @@ func buildRouter(global entity.Store, dataDir, storeKind string) (*router.Router
 			return nil, err
 		}
 	}
+	// 挂回已有的实体库。没有这一步，进程重启后所有角色都会「消失」——
+	// 数据还在 entities/*.db 里，但 router 不知道它们存在。
+	if err := attachExistingStores(r, dataDir, cfg, global); err != nil {
+		return nil, err
+	}
 	return r, nil
+}
+
+// attachExistingStores 扫描实体库目录，把每个已有库挂到 router 上。
+//
+// 库文件名是转义过的实体 id（角色:咪咪 → 角色_x003a_咪咪），无法逆推，
+// 所以以**库内的实体 id** 为准：一个实体库只装一个实体，读出来就是它的 key。
+func attachExistingStores(r *router.Router, dataDir string, cfg config.Config, global entity.Store) error {
+	dir := filepath.Join(dataDir, entityStoreDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("读实体库目录失败: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".db") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		own, err := sqlite.Open(path)
+		if err != nil {
+			return fmt.Errorf("打开实体库 %s 失败: %w", path, err)
+		}
+		for _, ent := range own.ListAll() {
+			if r.OwnOf(ent.ID) != nil {
+				continue
+			}
+			// 模板跟着走：库里的模板可能比全局库旧（脚本改过），
+			// 但先以库内的为准，避免覆盖角色自己的历史字段。
+			r.Attach(ent.ID, own)
+			break
+		}
+	}
+	return nil
 }
 
 // isGlobalEntity reports whether an entity belongs in the global library.

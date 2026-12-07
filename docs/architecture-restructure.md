@@ -1076,3 +1076,73 @@ mcp.ScopeMiddleware(func(toolName string) mcp.Group { ... })
 | `TestScopeMiddlewareEmptyScopesAllowsAll` | 空 Scopes 不限制 |
 | `TestEveryToolMapsToAGroup` | 31 个真实工具都有组 |
 | `TestGroupedToolsCoverAllGroups` | 五个能力组都有覆盖 |
+
+## 16. 已实施：内容层与示例数据
+
+### 16.1 `neko-data` 之前根本不支持 sqlite
+
+`--store=sqlite` 能起服务，但 `neko-data` 没有这个参数——**没法往数据库里导数据**。
+加了 `-store` 并接到 `bootstrap.Options`。
+
+### 16.2 重启后角色全消失（真实缺陷）
+
+第一次端到端跑就撞上：导入角色、重启、`Get("角色:咪咪")` 返回 nil。
+数据明明在 `entities/角色_x003a_咪咪.db` 里。
+
+`buildRouter` 只做单向：把全局库里的角色**搬出去**，从不扫描
+`entities/*.db` 把已有库**挂回来**。所以进程一重启，所有角色「消失」——
+文件在，但 router 不知道它们存在。
+
+修法是 `attachExistingStores`：扫描目录、打开每个库、按库内的实体 id 挂上。
+文件名是转义过的（`角色:咪咪` → `角色_x003a_咪咪`），无法逆推，所以
+**以库内的实体 id 为准**。
+
+`TestExistingEntityStoresAreReattached` 固定这条：建角色 → 关闭 → 重开 → 角色还在。
+
+### 16.3 示例内容层
+
+```
+examples/content/
+├── README.md                     三条内容层约定
+├── world/world.neko              世界单例
+├── scenes/home.neko              房子 + 四间房
+└── characters/mimi.neko          一只猫娘 + 日程
+```
+
+```bash
+./bin/neko-data --store=sqlite --data-dir /tmp/neko --scripts-dir scripts \
+  apply --content examples/content
+```
+
+导入后实测（每 tick 60 分钟）：
+
+```
+场景=客厅 坐标=沙发 种族=猫娘
+日程条目=5 个
+tick1 饱食=82 饥饿=18 时段=清晨 日程=洗漱 | 请求=空闲
+tick2 饱食=60 饥饿=40 时段=上午 日程=吃饭 | 请求=空闲
+tick3 饱食=45 饥饿=55 时段=上午 日程=吃饭 | 请求=待响应/吃饭   ← 兜底接管
+tick6 饱食=18 饥饿=82 时段=下午 日程=学习 | 请求=待响应/饿
+```
+
+状态派生、日程命中、兜底请求三条链在导入的数据上全部成立。
+
+### 16.4 内容层的三条约定
+
+写进 `examples/content/README.md`：
+
+1. **不写派生字段。** 体力/疲劳/饥饿由脚本在 tick 里算，手写会和结算打架。
+2. **场景引用写实体 id。** `位置.场景 = "客厅"` 指 id 为 `客厅` 的场景实体。
+3. **组合链决定能跑哪些规则。** `[角色基础, 角色定义:猫娘]` = 全部内核 + 猫娘修饰。
+
+### 16.5 已知冲突：兜底房子与内容层重名
+
+bootstrap 先建兜底房子（`房子` + 客厅/卧室/厨房/浴室），所以内容层里同名的
+`@实例` 会被 apply 跳过（`skip 房子 (已存在)`）。
+
+这不是 bug 但值得知道：
+- 兜底房子是**保命机制**（保证任何角色都有可解析的场景）；
+- 内容层想自定义房间，要么换 id（`公寓` / `主卧`），要么关掉 `fallback_house` 配置。
+
+`examples/content` 保持与兜底房子同名，是为了演示「两者可以共存」——
+apply 只补建缺的，不覆盖已有状态。
