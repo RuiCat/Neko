@@ -33,7 +33,7 @@ func (s *Server) workspaceOf(ctx context.Context) (*workspace.Workspace, error) 
 	}
 	principal, ok := nekomcp.PrincipalFrom(ctx)
 	if !ok || strings.TrimSpace(principal.Entity) == "" {
-		return nil, errors.New("这个连接没有绑定实体（请带 X-Neko-Entity 或配置 principals.entity）")
+		return nil, errors.New("这个连接没有绑定实体（凭据记录里要填 entity）")
 	}
 	ws := s.workspaces.For(principal.Entity)
 	if err := ws.Ensure(); err != nil {

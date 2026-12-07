@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
 	"github.com/RuiCat/Neko/runtime/mcpserver"
+	"github.com/RuiCat/Neko/store/sqlite"
 	nekows "github.com/RuiCat/Neko/ws"
 )
 
@@ -38,6 +38,8 @@ type Pusher struct {
 	runtime *bootstrap.Runtime
 	mcp     *mcpserver.Server
 	opts    Options
+	// keys 是凭据表；nil 表示退回静态 token 模式（monitor 面板）。
+	keys *sqlite.Store
 
 	latestMu   sync.RWMutex
 	latestTick map[string]any
@@ -67,16 +69,6 @@ func (p *Pusher) LatestTickPayload() (map[string]any, bool) {
 	return p.latestTick, p.hasTick
 }
 
-// entityResolver 把 ASCII 别名还原成真实实体 id。
-//
-// 运行时没有配置时原样返回：别名是可选糖，不该成为必需依赖。
-func (p *Pusher) entityResolver(name string) string {
-	if name == "" {
-		return ""
-	}
-	return config.Current().ResolveEntity(name)
-}
-
 // subprotocolPrefix 返回配置的前缀或默认值。
 func (p *Pusher) subprotocolPrefix() string {
 	if p.opts.SubprotocolPrefix != "" {
@@ -94,3 +86,6 @@ func (p *Pusher) Handler(token string) http.Handler {
 
 // CloseAll 关闭所有连接（停机用）。
 func (p *Pusher) CloseAll() { p.hub.CloseAll() }
+
+// SetKeys 安装凭据表：装了之后分区由凭据决定，不再看 query 或请求头。
+func (p *Pusher) SetKeys(keys *sqlite.Store) { p.keys = keys }

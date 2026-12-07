@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	nekomcp "github.com/RuiCat/Neko/mcp"
 	nekows "github.com/RuiCat/Neko/ws"
 )
 
@@ -33,36 +32,77 @@ func TokenFromRequest(r *http.Request, prefix string) (token, protocol string) {
 }
 
 // handshake 组装一次握手。
-func (p *Pusher) handshake(token string, r *http.Request) nekows.Handshake {
-	// 分区可以走 query（URL 能安全承载中文）或 header（只允许 ASCII，
-	// 中文 id 必须用别名或百分号编码）。
-	partition := strings.TrimSpace(r.URL.Query().Get("partition"))
-	if partition == "" {
-		partition = strings.TrimSpace(r.URL.Query().Get("entity"))
-	}
-	if partition == "" {
-		partition = nekomcp.DecodeHeaderValue(r.Header.Get(nekows.HeaderPartition))
-	}
-	partition = p.entityResolver(partition)
-	if partition == "" {
-		partition = PartitionAll
+//
+// 分区（订阅谁）**只由凭据决定**：
+//
+//	凭据库模式  分区 = 该凭据绑定的实体；admin 还可以订阅聚合分区 "*"
+//	静态 token  分区 = query 里的 partition/entity（monitor 面板专用）
+//
+// 早先这里还会读 X-Neko-Entity 头，那等于让客户端自己选订阅谁——
+// 绑定猫猫的连接改个头就能收梦梦的变更。已移除。
+func (p *Pusher) handshake(staticToken string, r *http.Request) nekows.Handshake {
+	given, protocol := TokenFromRequest(r, p.subprotocolPrefix())
+	wanted := strings.TrimSpace(r.URL.Query().Get("partition"))
+	if wanted == "" {
+		wanted = strings.TrimSpace(r.URL.Query().Get("entity"))
 	}
 	topics := splitTopics(r.URL.Query().Get("topics"))
 	mode := nekowsparseMode(r.URL.Query().Get("mode"))
 
-	given, protocol := TokenFromRequest(r, p.subprotocolPrefix())
 	return nekows.Handshake{
 		AllowedOrigins: p.opts.AllowedOrigins,
 		Topics:         topics,
 		Mode:           mode,
 		Subprotocol:    protocol,
 		Authorize: func(*http.Request) (string, error) {
-			if token != "" && given != token {
+			if p.keys != nil {
+				return p.partitionFromKey(given, wanted)
+			}
+			// ── 静态 token 模式（monitor 面板） ──
+			if staticToken != "" && given != staticToken {
 				return "", fmt.Errorf("token 不匹配")
 			}
-			return partition, nil
+			if wanted == "" {
+				return PartitionAll, nil
+			}
+			return wanted, nil
 		},
 	}
+}
+
+// partitionFromKey 用凭据决定可订阅的分区。
+//
+// admin 可以订阅聚合分区（面板要总览所有实体）；普通凭据只能订阅自己的实体。
+// 这样「订阅别人的分区」在握手阶段就被拒，不依赖后续的 PartitionPolicy 兜底。
+func (p *Pusher) partitionFromKey(token, wanted string) (string, error) {
+	if strings.TrimSpace(token) == "" {
+		return "", fmt.Errorf("缺少凭据")
+	}
+	record, err := p.keys.LookupAPIKey(token)
+	if err != nil {
+		return "", fmt.Errorf("凭据不存在")
+	}
+	if !record.Enabled {
+		return "", fmt.Errorf("凭据已停用")
+	}
+	own := strings.TrimSpace(record.Entity)
+	if wanted == "" {
+		// 没指定：绑定了实体就订自己，没绑定就用聚合分区。
+		if own != "" {
+			return own, nil
+		}
+		return PartitionAll, nil
+	}
+	if wanted == own {
+		return own, nil
+	}
+	if wanted == PartitionAll {
+		if !record.Admin {
+			return "", fmt.Errorf("订阅聚合分区需要管理权")
+		}
+		return PartitionAll, nil
+	}
+	return "", fmt.Errorf("无权订阅分区 %q（这把凭据绑定的是 %q）", wanted, own)
 }
 
 // splitTopics 解析逗号分隔的 topic 列表；空串返回 nil（全收）。

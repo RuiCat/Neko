@@ -208,15 +208,10 @@ func copyTemplates(cfg config.Config, global, own entity.Store) {
 	}
 }
 
-// headerResolver turns请求头 into a Principal, verifying the key against the
-// configured http_token when one is set.
-//
-// 只在 http_token 非空时校验：单机/stdio 部署不配 token，不该被强制认证。
-// Peer 记成实体的名字而不是明钥——日志与 journal 里不该出现凭据。
 // KeyLookup 是按明文凭据查记录的能力（由 sqlite store 提供）。
 //
 // 抽成接口而不是直接依赖 *sqlite.Store：JSON 后端没有数据库，测试也想
-// 用一个内存实现代替。nil 表示没有可用的凭据表，退回配置文件模式。
+// 用一个内存实现代替。nil 表示这个部署没有凭据表。
 type KeyLookup interface {
 	LookupAPIKey(token string) (sqlite.APIKey, error)
 	TouchAPIKey(id string)
@@ -224,73 +219,46 @@ type KeyLookup interface {
 
 // headerResolver 把一次请求翻译成 Principal。
 //
-// **身份只来自凭据**：连接头里的 X-Neko-Entity 不再参与判定。
-// 之前的实现允许头覆盖 key 绑定的实体，等于给了调用方自己选库的权力——
-// 一把只读 key 只要改个头就能读到别人的实体，隔离形同虚设。
+// **只有一条路：查凭据库。**
 //
-// 优先级：
-//  1. 数据库里有凭据 → 完全按记录来（entity / scopes / tools / admin）
-//  2. 数据库里没有该凭据 → 拒绝（不能让未知 key 落进配置文件模式）
-//  3. 库里一把凭据都没有（未初始化）→ 退回配置文件，兼容老部署
+// 早先这里有三条分支（凭据库 / 配置文件 principals / 单 http_token），
+// 而且允许 X-Neko-Entity 头覆盖 key 绑定的实体。两条都是隐患：
+//
+//	· 多分支 → 「改了配置没生效」，因为库里优先，谁也说不清哪套在跑
+//	· 头能改实体 → 一把只读 key 改个头就能读别人的库
+//
+// 现在：凭据决定一切。没有凭据表（JSON 后端）就没有认证——那是单机模式，
+// 也不需要认证。
 func headerResolver(keys KeyLookup) nekomcp.Resolver {
 	return nekomcp.ResolverFunc(func(ctx context.Context, header http.Header) (nekomcp.Principal, error) {
 		provided := nekomcp.TokenFromHeader(header)
-		cfg := config.Current()
-
-		if keys != nil {
-			if provided == "" {
-				// 没带凭据：允许（stdio 单机、面板只读），但没有绑定也没有权限。
-				return nekomcp.Principal{}, nil
-			}
-			record, err := keys.LookupAPIKey(provided)
-			if err != nil {
-				if errors.Is(err, sqlite.ErrNoSuchKey) {
-					return nekomcp.Principal{}, fmt.Errorf("%w: 凭据不存在", nekomcp.ErrUnauthorized)
-				}
-				return nekomcp.Principal{}, fmt.Errorf("%w: 查询凭据失败: %v", nekomcp.ErrUnauthorized, err)
-			}
-			if !record.Enabled {
-				return nekomcp.Principal{}, fmt.Errorf("%w: 凭据已停用", nekomcp.ErrUnauthorized)
-			}
-			// 记录一次使用（失败不影响请求）。
-			go keys.TouchAPIKey(record.ID)
-			return nekomcp.Principal{
-				Peer:   firstNonEmpty(record.Name, record.Entity, record.ID),
-				Entity: cfg.ResolveEntity(record.Entity),
-				Scopes: record.Scopes,
-				Tools:  record.Tools,
-				Admin:  record.Admin,
-			}, nil
+		if provided == "" {
+			// 没带凭据：允许（stdio 单机、面板只读），但没有绑定也没有权限。
+			return nekomcp.Principal{}, nil
 		}
-
-		// ── 没有凭据表：退回配置文件（老部署） ──
-		principal, _ := nekomcp.HeaderPrincipal(ctx, header)
-		if len(cfg.Principals) > 0 {
-			if provided == "" {
-				return principal, nil
-			}
-			rule, found := cfg.PrincipalByKey(provided)
-			if !found {
-				return nekomcp.Principal{}, fmt.Errorf("%w: key 未注册", nekomcp.ErrUnauthorized)
-			}
-			// 同样忽略头里的实体，只用配置里的绑定。
-			return nekomcp.Principal{
-				Peer:   firstNonEmpty(rule.Name, rule.Entity),
-				Entity: cfg.ResolveEntity(rule.Entity),
-				Scopes: rule.Scopes,
-			}, nil
+		if keys == nil {
+			// 没有凭据表：这个部署根本没启用认证（JSON 后端 / 测试）。
+			return nekomcp.Principal{}, fmt.Errorf("%w: 这个部署没有凭据表", nekomcp.ErrUnauthorized)
 		}
-		if token := strings.TrimSpace(cfg.HttpToken); token != "" {
-			if provided == "" {
-				return principal, nil
+		record, err := keys.LookupAPIKey(provided)
+		if err != nil {
+			if errors.Is(err, sqlite.ErrNoSuchKey) {
+				return nekomcp.Principal{}, fmt.Errorf("%w: 凭据不存在", nekomcp.ErrUnauthorized)
 			}
-			if provided != token {
-				return nekomcp.Principal{}, fmt.Errorf("%w: key 不匹配", nekomcp.ErrUnauthorized)
-			}
-			principal.Entity = cfg.ResolveEntity(principal.Entity)
-			principal.Peer = firstNonEmpty(principal.Entity, "token")
+			return nekomcp.Principal{}, fmt.Errorf("%w: 查询凭据失败: %v", nekomcp.ErrUnauthorized, err)
 		}
-		return principal, nil
+		if !record.Enabled {
+			return nekomcp.Principal{}, fmt.Errorf("%w: 凭据已停用", nekomcp.ErrUnauthorized)
+		}
+		// 记一次使用（不影响请求）。
+		go keys.TouchAPIKey(record.ID)
+		return nekomcp.Principal{
+			Peer:   firstNonEmpty(record.Name, record.Entity, record.ID),
+			Entity: record.Entity,
+			Scopes: record.Scopes,
+			Tools:  record.Tools,
+			Admin:  record.Admin,
+		}, nil
 	})
 }
 

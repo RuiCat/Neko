@@ -1,4 +1,6 @@
-// Header 约束的端到端断言：连接带 X-Neko-Entity 时，工具只看到自己 + 全局库。
+// 绑定约束的端到端断言：连接绑定了实体时，工具只看到自己 + 全局库。
+//
+// 「绑定」现在来自凭据记录（Principal.Entity），不再来自请求头。
 package mcpserver
 
 import (
@@ -64,7 +66,7 @@ func principalCtx(entityID string) context.Context {
 }
 
 // TestBoundConnectionSeesOnlyItself 是这次改动的核心断言：
-// 带了 X-Neko-Entity=猫猫 的连接，查梦梦会被拒，查场景可以。
+// 绑定猫猫的连接，查梦梦会被拒，查场景可以。
 func TestBoundConnectionSeesOnlyItself(t *testing.T) {
 	server, _, _ := scopeFixture(t)
 	ctx := principalCtx("猫猫")
@@ -124,27 +126,39 @@ func TestUnboundConnectionFallsBackToUnion(t *testing.T) {
 	}
 }
 
-// TestAuthMiddlewareInstallsPrincipal 验证中间件真的把 header 变成 Principal。
+// TestAuthMiddlewareInstallsPrincipal 验证中间件把 Principal 放进 ctx。
+//
+// 这里只测「装进 ctx 再取出来」这条管道——Principal 的内容由凭据记录决定，
+// 那部分在 runtime/bootstrap 的认证测试里覆盖。
 func TestAuthMiddlewareInstallsPrincipal(t *testing.T) {
-	header := http.Header{}
-	header.Set(nekomcp.HeaderKey, "key-1")
-	header.Set(nekomcp.HeaderEntity, "猫猫")
-
-	principal, err := nekomcp.HeaderPrincipal(context.Background(), header)
-	if err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if principal.Entity != "猫猫" || principal.Peer != "key-1" {
-		t.Fatalf("principal = %+v", principal)
-	}
+	principal := nekomcp.Principal{Peer: "key-1", Entity: "猫猫"}
 	if !principal.HasEntity() {
 		t.Fatal("HasEntity 应为 true")
 	}
 
 	ctx := nekomcp.WithPrincipal(context.Background(), principal)
 	got, ok := nekomcp.PrincipalFrom(ctx)
-	if !ok || got.Entity != "猫猫" {
-		t.Fatalf("PrincipalFrom = %+v, %v", got, ok)
+	if !ok || got.Entity != "猫猫" || got.Peer != "key-1" {
+		t.Fatalf("principal = %+v ok=%v", got, ok)
+	}
+}
+
+// TestPrincipalIgnoresEntityHeader 固定「请求头不再能指定实体」。
+//
+// 这是本次清理的核心：HeaderPrincipal 只取凭据，实体留空。
+func TestPrincipalIgnoresEntityHeader(t *testing.T) {
+	header := http.Header{}
+	header.Set(nekomcp.HeaderKey, "key-1")
+	header.Set("X-Neko-Entity", "猫猫")
+	principal, err := nekomcp.HeaderPrincipal(context.Background(), header)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if principal.Entity != "" {
+		t.Fatalf("X-Neko-Entity 不该再生效，实际 %q", principal.Entity)
+	}
+	if principal.Peer != "key-1" {
+		t.Fatalf("Peer = %q", principal.Peer)
 	}
 }
 

@@ -22,6 +22,21 @@ scripts/*.tmp
 # 私有内容（猫猫/梦梦 等角色数据，不进版本库）
 /private/
 
+# 运行态数据：数据库、侧车目录、训练样本、指标报告——都不进版本库。
+# 它们由 ./bin/neko-mcp data apply 与运行过程生成，进库只会带来噪音和污染
+# （测试的 copyRepoDirs 会把它们复制进临时目录，让「库里有没有凭据」失控）。
+/data/world.db
+/data/world.db-shm
+/data/world.db-wal
+/data/world.files/
+/data/experts.json
+/data/training/
+/data/metrics/
+/data/journal/
+/data/archives/
+/data/entities/
+/data/workspaces/
+
 # 派生注册表：从 scripts/**/*.neko 自动重建，不进版本库（否则每次 replay 都产生 diff）
 /scripts/scripts.json
 

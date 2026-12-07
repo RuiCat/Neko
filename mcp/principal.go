@@ -1,13 +1,14 @@
 // principal.go turns request headers into a connection identity and puts it in
 // the request context.
 //
-// 连接的「身份」与「绑定实体」来自 HTTP 头，不是每次调用的参数——这是数据
-// 读取能被约束的前提：工具拿到的实体由握手决定，调用方无法自己指定。
+// 连接的「身份」与「绑定实体」来自**凭据记录**，不是请求头，也不是每次调用的
+// 参数——这是数据读取能被约束的前提：工具拿到的实体由凭据决定，调用方无法自己
+// 指定。早先允许请求头带 X-Neko-Entity，等于让调用方自己选库，已移除。
 //
 // 框架层只知道字符串，不知道「实体」是什么：
 //
-//	X-Neko-Key     → Principal.Peer    调用方身份（key 的 id，不是明钥）
-//	X-Neko-Entity  → Principal.Entity  绑定实体
+//	Authorization: Bearer <key>  → Principal（实体、scopes、tools、admin 全跟着 key）
+//	X-Neko-Key: <key>            → 同上（自定义位置，兼容已用惯的客户端）
 //
 // 把 Entity 换成「某个数据库的视图」是业务侧 Resolver 的实现细节。
 package mcp
@@ -16,7 +17,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -26,8 +26,6 @@ import (
 const (
 	// HeaderKey carries the caller identity.
 	HeaderKey = "X-Neko-Key"
-	// HeaderEntity carries the bound entity for this connection.
-	HeaderEntity = "X-Neko-Entity"
 )
 
 // Principal is who is calling and what they are bound to.
@@ -130,27 +128,6 @@ func AuthMiddleware(resolver Resolver) sdk.Middleware {
 	}
 }
 
-// DecodeHeaderValue 把百分号编码的头值还原成可读文本。
-//
-// HTTP 头值只允许 ASCII（RFC 7230 的 field-value），而本项目的实体 id 是中文
-// （角色:猫猫）。客户端有两种办法把中文放进头里：
-//
-//	百分号编码   X-Neko-Entity: %E8%A7%92%E8%89%B2%3A%E7%8C%AB%E7%8C%AB
-//	用 ASCII 别名 X-Neko-Entity: maomao
-//
-// 这个函数处理第一种。解码失败就原样返回——宁可让后续的「找不到实体」报错，
-// 也不要在这一层把请求打死。
-func DecodeHeaderValue(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || !strings.Contains(raw, "%") {
-		return raw
-	}
-	if decoded, err := url.PathUnescape(raw); err == nil {
-		return strings.TrimSpace(decoded)
-	}
-	return raw
-}
-
 // ErrUnauthorized 表示凭据无效。
 //
 // 它就是 SDK 的 auth.ErrInvalidToken：HTTP 层用 errors.Is 判断它来决定
@@ -172,13 +149,12 @@ func TokenFromHeader(header http.Header) string {
 	return strings.TrimSpace(header.Get(HeaderKey))
 }
 
-// HeaderPrincipal is the default resolver: it reads the headers verbatim and
-// trusts them. 只适合单机或已由外层代理鉴权的部署——它不做任何校验。
+// HeaderPrincipal 只从请求头取凭据，不取实体。
+//
+// 实体（以及 scopes/tools/admin）**只来自凭据记录**：让请求头能指定实体，
+// 等于让调用方自己选库——一把只读 key 改个头就能读别人的数据。
 func HeaderPrincipal(_ context.Context, header http.Header) (Principal, error) {
-	return Principal{
-		Peer:   TokenFromHeader(header),
-		Entity: DecodeHeaderValue(header.Get(HeaderEntity)),
-	}, nil
+	return Principal{Peer: TokenFromHeader(header)}, nil
 }
 
 // scopeKey is the context key for the injected scope value.
