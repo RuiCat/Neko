@@ -1,5 +1,5 @@
 // validate：检查模板文件、父链、实例字段与数据文件版本是否一致；失败返回非零。
-package main
+package data
 
 import (
 	"encoding/json"

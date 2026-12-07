@@ -1,5 +1,5 @@
 // create：按类型实例化一个实体并落盘。
-package main
+package data
 
 import (
 	"encoding/json"

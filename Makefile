@@ -18,6 +18,7 @@ NIGHTLY_BIN := bin/astrbox-nightly
 TRAIN_BIN := bin/astrbox-train
 EMOTE_BIN := bin/astrbox-emote
 DATA_BIN := bin/neko-data
+NEKO_MCP_BIN := bin/neko-mcp
 GO_SOURCES := $(shell find cmd config mcp ws neko persona pipeline runtime store internal vfs -name '*.go')
 # go.work 里登记的全部模块；根目录没有 go.mod，所以 ./... 不能用，必须逐个模块跑。
 MODULES := config mcp vfs ws neko store persona pipeline runtime cmd internal
@@ -43,7 +44,11 @@ workspace:
 
 all: build
 
-build: $(ENGINE_BIN) $(DSH_BIN) $(CONTEXT_BIN) $(METRICS_BIN) $(REPLAY_BIN) $(CHAT_BIN) $(NIGHTLY_BIN) $(TRAIN_BIN) $(EMOTE_BIN) $(DATA_BIN)
+build: $(NEKO_MCP_BIN) $(ENGINE_BIN) $(DSH_BIN) $(CONTEXT_BIN) $(METRICS_BIN) $(REPLAY_BIN) $(CHAT_BIN) $(NIGHTLY_BIN) $(TRAIN_BIN) $(EMOTE_BIN) $(DATA_BIN)
+
+$(NEKO_MCP_BIN): $(GO_SOURCES) $(DESIGN_SOURCES) $(WEB_SOURCES) $(DESIGN_CSS) go.work go.sum
+	@mkdir -p bin
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(NEKO_MCP_BIN) ./cmd/neko-mcp
 
 $(ENGINE_BIN): $(GO_SOURCES) $(DESIGN_SOURCES) $(WEB_SOURCES) $(DESIGN_CSS) go.work go.sum
 	@mkdir -p bin

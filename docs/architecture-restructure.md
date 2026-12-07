@@ -1146,3 +1146,66 @@ bootstrap 先建兜底房子（`房子` + 客厅/卧室/厨房/浴室），所�
 
 `examples/content` 保持与兜底房子同名，是为了演示「两者可以共存」——
 apply 只补建缺的，不覆盖已有状态。
+
+## 17. 已实施：`neko-mcp` 统一主程序
+
+### 17.1 归属与现状
+
+原来 10 个独立二进制，按功能分三类。现在有一个主程序 `neko-mcp`，
+子命令按这三类组织：
+
+| 类别 | 子命令 | 状态 |
+|---|---|---|
+| 服务 | `serve` | ✅ 已并入 |
+| 数据 | `data`（apply/audit/validate/create/delete） | ✅ 已并入 |
+| 工具 | `chat` `context` `emote` `metrics` `nightly` `replay` `train` | ⏳ 未并入 |
+
+`neko-mcp` 的 `usage` 会把未并入的项连同对应旧二进制一起列出来——比「静默不支持」
+好，用户知道去哪找。
+
+### 17.2 逻辑搬到 `runtime/cli`
+
+关键决定：**命令体搬进库里，入口只做参数解析**。
+
+```
+runtime/cli/
+├── serve.go       Serve() + RunServe() + Token 中间件 + 回环判定
+└── data/          apply / audit / validate / create / delete
+```
+
+这样旧二进制可以退化成薄包装：
+
+```go
+func main() {
+    if err := cli.RunServe(os.Args[1:]); err != nil { ... }
+}
+```
+
+**为什么不是让 neko-mcp 去 exec 旧二进制**：那会引入子进程、信号转发、
+退出码翻译，还要在 PATH 里找自己。共享一个函数简单得多。
+
+### 17.3 旧二进制全部保留
+
+`astrbox-mcp`、`neko-data` 现在是薄包装，行为与之前完全一致。
+保留的理由：
+
+- DSH 插件的默认路径写死了 `~/.dsh-neko/Neko/bin/dsh-mcp`；
+- 安装脚本、systemd 单元、用户自己的 cron 都指向这些名字；
+- 换名字的收益（少几个文件）远小于破坏部署的成本。
+
+实测两者等价：同一份内容分别用 `neko-mcp data` 与 `neko-data` 导入，
+产出同样的库结构（`world.db` + `entities/角色_x003a_咪咪.db`）。
+
+### 17.4 顺带删掉的重复
+
+`cmd/astrbox-mcp/httpAuth.go` 的 token 中间件与回环判定搬进 `runtime/cli`，
+`cmd/neko-data` 的五个文件搬进 `runtime/cli/data`（测试跟着走）。
+`ctrl/neko-data` 现在只剩 main.go。
+
+### 17.5 未并入的七个命令
+
+它们各自独立（不共享 bootstrap 装配），迁移价值低：
+`emote` 是资源工具、`metrics`/`replay`/`nightly` 是离线脚本、
+`train` 是训练、`chat`/`context` 是调试入口。
+
+要并入的话路径已铺好：搬到 `runtime/cli/<name>`、加一行 `commands` 注册。
