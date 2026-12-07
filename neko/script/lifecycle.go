@@ -1,12 +1,23 @@
+// lifecycle.go 是一个脚本的生死：编译、提交、移除、释放引用计数。
+//
+// 三条不变量：
+//  1. 先编译成功再动状态——编译失败时 store/engine 一个字节都不能变。
+//  2. 释放按引用计数走：两个脚本共用一个模板时，删掉一个不该把模板删掉。
+//  3. 归属（owner）在这一层写进规则本体，引擎之后不再回头问注册表。
+//
+// prepareScript / commitLocked 是 Apply、WriteScript、ValidateScript 三条
+// 入口共用的核心，放在这里是为了它们没法各自漂移。
 package registry
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/RuiCat/Neko/neko/compile"
 	"github.com/RuiCat/Neko/neko/diagnostics"
 	"github.com/RuiCat/Neko/neko/lang"
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // preparedScript is the side-effect-free result of parsing and compiling one
@@ -178,5 +189,169 @@ func (r *Registry) recordSkipped(name string, err error) {
 	r.diagnostics.Add(diagnostics.Record{
 		Code: "script.replay.skipped", Severity: diagnostics.SEVERITY_ERROR, Source: "registry",
 		Script: name, Message: message, Hint: "恢复源文件或重新 apply",
+	})
+}
+
+// Apply parses and compiles a script, replacing any previous registration.
+func (r *Registry) Apply(opts ApplyOptions) *ApplyResult {
+	return r.applyScript(opts, true)
+}
+
+// ApplyGlobal 是全局脚本的简写，保留给不需要关心归属的调用方。
+func (r *Registry) ApplyGlobal(name, text string, force bool) *ApplyResult {
+	return r.Apply(ApplyOptions{Name: name, Text: text, Force: force})
+}
+
+// applyScript is the shared implementation; persist=false is used by replay so
+// a read-only startup does not rewrite scripts.json.
+func (r *Registry) applyScript(opts ApplyOptions, persist bool) (result *ApplyResult) {
+	opts.Owner = strings.TrimSpace(opts.Owner)
+	key := qualifyKey(opts.Owner, opts.Name)
+	result = newApplyResult(key)
+	result.Owner = opts.Owner
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result.OK = false
+			result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: fmt.Sprintf("编译或应用脚本时 panic: %v", recovered)})
+		}
+		r.recordApplyResult(result, persist)
+	}()
+	if err := validateName(opts.Name); err != "" {
+		result.OK = false
+		result.Errors = append(result.Errors, ApplyError{Severity: "error", Block: "安全校验", Message: err})
+		return result
+	}
+	if err := validateOwner(opts.Owner); err != "" {
+		result.OK = false
+		result.Errors = append(result.Errors, ApplyError{Severity: "error", Block: "安全校验", Message: err})
+		return result
+	}
+	newHash := textHash(opts.Text)
+	r.mu.Lock()
+	old := r.entries[key]
+	if old != nil && old.Hash == newHash && !opts.Force {
+		r.mu.Unlock()
+		result.Noop = true
+		return result
+	}
+	r.mu.Unlock()
+	prepared := r.prepareScript(key, opts.Owner, opts.Name, opts.Text)
+	result.Warnings = append(result.Warnings, prepared.Warnings...)
+	if len(prepared.Errors) > 0 {
+		result.OK = false
+		result.Errors = append(result.Errors, prepared.Errors...)
+		return result
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if old := r.entries[key]; old != nil && old.Hash == newHash && !opts.Force {
+		result.Noop = true
+		return result
+	}
+	r.commitLocked(result, opts, key, newHash, prepared, persist)
+	return result
+}
+
+// Remove drops a script and releases its templates and rules.
+//
+// owner 为空表示全局脚本；实体脚本必须给 owner，否则会去删同名的全局脚本。
+func (r *Registry) Remove(owner, name string) *ApplyResult {
+	owner = strings.TrimSpace(owner)
+	key := qualifyKey(owner, name)
+	result := &ApplyResult{OK: true, Owner: owner, Script: key, Errors: []ApplyError{}, Warnings: []ApplyError{}}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.entries[key]
+	if !ok {
+		return result
+	}
+	removed := map[string]bool{}
+	for typeName := range entry.Templates {
+		if r.refCountLocked("template", typeName) == 1 {
+			removed[typeName] = true
+		}
+	}
+	if conflicts := r.dependencyConflicts(removed); len(conflicts) > 0 {
+		result.OK = false
+		for _, message := range conflicts {
+			result.Errors = append(result.Errors, ApplyError{
+				Severity: "error", Block: "模板依赖", Message: message,
+				Hint: "先修改依赖方的父列表或删除依赖方，再删除该脚本",
+			})
+		}
+		return result
+	}
+	delete(r.entries, key)
+	r.order = removeName(r.order, key)
+	r.releaseLocked(entry, result, true)
+	if r.diagnostics != nil {
+		r.diagnostics.ClearByScript(key)
+	}
+	if r.sink != nil {
+		r.sink.UnregisterFuncs(entry.Funcs)
+		r.sink.UnregisterEvents(entry.Events)
+		r.sink.Refresh()
+	}
+	if err := r.Save(); err != nil {
+		result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: "保存注册表失败: " + err.Error()})
+		result.OK = false
+	}
+	if err := r.removeSource(owner, name); err != nil {
+		result.Warnings = append(result.Warnings, ApplyError{Severity: "warning", Message: "源文件删除失败: " + err.Error()})
+	}
+	return result
+}
+
+func (r *Registry) releaseLocked(entry *Entry, result *ApplyResult, persist bool) {
+	for typeName := range entry.Templates {
+		if r.refCountLocked("template", typeName) == 0 {
+			if r.store.RemoveTemplate(typeName) {
+				if persist {
+					_ = r.store.DeleteTemplateFile(typeName)
+				}
+				result.Removed.Templates = append(result.Removed.Templates, typeName)
+				r.engine.InvalidateBounds()
+			}
+		}
+	}
+	for ruleID := range entry.Rules {
+		if r.refCountLocked("rule", ruleID) == 0 {
+			if r.engine.RemoveRule(ruleID) {
+				result.Removed.Rules = append(result.Removed.Rules, ruleID)
+			}
+		}
+	}
+}
+
+func (r *Registry) refCountLocked(kind, name string) int {
+	count := 0
+	for _, entry := range r.entries {
+		if kind == "template" {
+			count += entry.Templates[name]
+		} else {
+			count += entry.Rules[name]
+		}
+	}
+	return count
+}
+
+func (r *Registry) writeSourceLocked(owner, name, text string) error {
+	if r.scriptsDir == "" {
+		return nil
+	}
+	if err := validateName(name); err != "" {
+		return fmt.Errorf("%s", err)
+	}
+	if err := validateOwner(owner); err != "" {
+		return fmt.Errorf("%s", err)
+	}
+	fs, dir := r.sourceFSFor(owner)
+	if err := fs.MkdirAll(dir); err != nil {
+		return err
+	}
+	// 虚拟树没有符号链接，所以历史上那段 symlink 拒绝逻辑没有意义；
+	// 越界防护由 vfs 的 ErrInvalidPath 承担。
+	return fs.WriteFile(r.sourcePath(owner, name), []byte(text), vfs.WriteOptions{
+		Author: "registry", CreateParents: true,
 	})
 }
