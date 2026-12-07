@@ -1,7 +1,7 @@
 # 结构调整：库分层 + 统一数据库 + 虚拟文件系统
 
-> 状态：**第 1 阶段已实施**（2026-12-07）——多模块拆分与 `go.work` 已落地，
-> 见 §10「已实施状态」。其余阶段仍在规划中。
+> 状态：**阶段 0 与 1 已实施**（2026-12-07）——多模块 workspace、`mcp` 框架层、
+> 全量接口拆分、`vfs.FS` 接口均已落地，见 §10/§11/§12。阶段 2 起仍在规划中。
 >
 > 本文**取代** `workspace-split-plan.md`、`mcp-decoupling-plan.md`、
 > `bound-entity-db-plan.md` 三份的结论；那三份保留为过程记录。
@@ -610,3 +610,89 @@ SDK 用**工具名**做主键。我第一版测试里两组都从 `t0` 开始命
 - `mcpserver` 的 `Server` 结构仍持有 25 个字段、直接访问私有状态；
   真正的「工具包各自独立」需要先把它拆成一个导出的 `Deps` 或 `Scope` 接口。
 - `ws` 库、Principal/Resolver、VFS、数据库都还没开始。
+
+## 12. 已实施：阶段 0 `vfs.FS`（2026-12-07 续）
+
+### 12.1 新增 vfs 模块
+
+```
+vfs/
+├── doc.go       接口定位与不做什么
+├── fs.go        FS 接口 + Info / WriteOptions / ErrInvalidPath
+└── osfs/
+    └── osfs.go  直通实现：把每个调用转给宿主文件系统
+```
+
+`go.work` 现在 10 项。
+
+接口只覆盖引擎真正用到的四个动作——**整文件读、整文件写、列目录、Stat**。
+流式（`Open`）故意不做：GB 级的表情库留在真实文件系统，走单独的资产接口
+（§5.4 已说明）。
+
+三条语义保证，写进 doc 也写进测试：
+
+1. 路径 `'/'` 分隔，前导 `/` 等价于相对作用域根；
+2. `..` 一律拒绝（`ErrInvalidPath`），虚拟树只有一个根；
+3. 缺失路径包 `fs.ErrNotExist`，调用方继续用 `errors.Is`。
+
+删除是**幂等**的（缺文件不报错），省得调用方先探再删。
+
+### 12.2 实测抓到一个真漏洞
+
+第一版按常规写法先 `filepath.Clean` 再检查片段：
+
+```go
+cleaned := filepath.Clean("/" + name)     // "../outside" → "/outside"
+for _, seg := range strings.Split(cleaned, "/") {
+    if seg == ".." { return ErrInvalidPath }
+}
+```
+
+`Clean` **把越权请求洗成了合法路径**，检测形同虚设。测试 `TestDotDotIsRejected`
+当场暴露：
+
+```
+"../outside" 应被拒绝为非法路径，得到 open /tmp/xxx/001/outside: no such file or directory
+```
+
+修法是**先按原始片段拒绝，再归一化**。这条如果留到数据库后端才修，会变成
+「按实体隔离失效」——正是这次 VFS 要解决的问题本身。
+
+### 12.3 契约测试即规范
+
+`osfs_test.go` 的 8 个用例是 `vfs.FS` 的行为规范：数据库后端实现同一接口时
+应当能跑同一组（只换 `New` 工厂）。
+
+| 用例 | 固定了什么 |
+|---|---|
+| `TestWriteReadRoundTrip` | 基本往返 |
+| `TestAbsoluteAndRelativeAreTheSame` | `/x`、`x`、`./x` 等价 |
+| `TestDotDotIsRejected` | 三种越权写法都拒绝 |
+| `TestMissingFileWrapsNotExist` | 读/Stat/List 都包 `fs.ErrNotExist` |
+| `TestRemoveIsIdempotent` | 删不存在的文件不报错 |
+| `TestListIsSortedAndDirectOnly` | 按名排序、只列一级 |
+| `TestMkdirAllAndStat` | 建目录 + Stat 的 Mode/Name |
+| `TestWriteReplacesContent` | 重写完全替换（不追加） |
+
+### 12.4 阶段 0 验收
+
+| 项 | 结果 |
+|---|---|
+| 10 个模块编译 | 全通过 |
+| `vfs/osfs` 测试 | 8 个用例全过 |
+| 原有测试（entity/engine/store/runtime） | 全绿，行为零变化 |
+| `make build` | 10 个二进制 |
+
+### 12.5 下一步：阶段 1
+
+把 `neko` 库的 48 处 `os.*` 调用改走注入的 `vfs.FS`。分布：
+
+| 包 | 处数 | 性质 |
+|---|---|---|
+| `neko/entity` | 14 | 模板/实体 JSON 落盘 |
+| `neko/script` | 17 | 脚本源文件读写 + symlink 检查 |
+| `neko/engine` | 7 | 决策日志、状态日志 |
+| `neko/observation` | 1 | 快照 |
+
+其中 `neko/script` 的 17 处含 symlink 检测与相对路径校验，在虚拟树上没有意义
+——按 §12.1 的语义，symlink 直接废弃，那部分代码随之删除。
