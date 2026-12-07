@@ -145,30 +145,9 @@ func (w *Workspace) Ensure() error {
 
 // EscapeID 把实体 id 转成安全的目录名。
 //
-// `角色:猫猫` → `角色_x003a_猫猫`。规则和 store/router 里给数据库文件起名
-// 的一致：只保留字母数字与 _ -，其余转 _x<hex>_。中文直接保留（文件名
-// 支持 UTF-8，且可读性更好），只有真正危险的字符才转义。
-func EscapeID(id string) string {
-	var out strings.Builder
-	for _, r := range id {
-		switch {
-		case r == '_' || r == '-' || r == ' ',
-			r >= '0' && r <= '9',
-			r >= 'a' && r <= 'z',
-			r >= 'A' && r <= 'Z',
-			r > 127:
-			out.WriteRune(r)
-		default:
-			fmt.Fprintf(&out, "_x%04x_", r)
-		}
-	}
-	name := out.String()
-	if name == "" {
-		return "_empty_"
-	}
-	// 点号已经被转义成 _x002e_，不会拼出 "." 或 ".."，不用额外判断。
-	return name
-}
+// 实现在 vfs.SafeName：实体库、工作区、脚本三处必须落下同一个目录名，
+// 所以只能有一份实现。
+func EscapeID(id string) string { return vfs.SafeName(id) }
 
 // joinPath 拼路径，不消费 ".."（与 vfs.Sub 同一口径）。
 func joinPath(parts ...string) string {

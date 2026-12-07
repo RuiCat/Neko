@@ -4,31 +4,47 @@ import (
 	"context"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/RuiCat/Neko/neko/script"
 )
 
 type scriptApplyArgs struct {
 	Name   string `json:"name" jsonschema:"脚本名（字母/数字/下划线/中文/连字符）"`
 	Script string `json:"script" jsonschema:"完整的 .neko 脚本原文"`
+	Scope  string `json:"scope,omitempty" jsonschema:"应用到哪一层：self（默认，自己实体）或 global（全局，需要 admin）"`
 }
 
 type scriptNameArgs struct {
-	Name string `json:"name" jsonschema:"脚本名"`
+	Name  string `json:"name" jsonschema:"脚本名"`
+	Scope string `json:"scope,omitempty" jsonschema:"哪一层的脚本：self（默认）或 global"`
 }
 
 func (s *Server) addScriptTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "neko_script_apply",
-		Description: "解析并应用一段 .neko 脚本（模板 + 规则 + 函数 + 事件），增量注册。",
+		Name: "neko_script_apply",
+		Description: "解析并应用一段 .neko 脚本（模板 + 规则 + 函数 + 事件），增量注册。" +
+			"默认应用到自己实体的脚本层；scope=global 才动全局内核（需要 admin）。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args scriptApplyArgs) (*mcp.CallToolResult, any, error) {
-		result := s.registry.Apply(args.Name, args.Script, false)
+		owner, err := s.resolveScriptOwner(ctx, args.Scope)
+		if err != nil {
+			return fail("%s", err.Error())
+		}
+		result := s.registry.Apply(registry.ApplyOptions{
+			Owner: owner, Name: args.Name, Text: args.Script,
+		})
 		return jsonResult(result)
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "neko_script_remove",
-		Description: "移除已注册脚本并释放其模板与规则引用。",
+		Name: "neko_script_remove",
+		Description: "移除已注册脚本并释放其模板与规则引用。" +
+			"默认移除自己实体的脚本；scope=global 移除全局脚本（需要 admin）。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args scriptNameArgs) (*mcp.CallToolResult, any, error) {
-		return jsonResult(s.registry.Remove(args.Name))
+		owner, err := s.resolveScriptOwner(ctx, args.Scope)
+		if err != nil {
+			return fail("%s", err.Error())
+		}
+		return jsonResult(s.registry.Remove(owner, args.Name))
 	})
 
 	mcp.AddTool(server, &mcp.Tool{

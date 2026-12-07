@@ -27,7 +27,7 @@ func TestScriptOrderPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := reg.Apply("c", `@规则[$] {
+	result := reg.ApplyGlobal("c", `@规则[$] {
   动作: 值 = 1
 }`, false)
 	if !result.OK {

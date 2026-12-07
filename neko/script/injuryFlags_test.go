@@ -63,7 +63,7 @@ func loadRepoScripts(t *testing.T, store RegistryStore, machine RegistryEngine, 
 			t.Fatalf("read %s: %v", path, readErr)
 		}
 		name := strings.TrimSuffix(filepath.Base(path), ".neko")
-		if result := reg.Apply(name, string(raw), false); !result.OK {
+		if result := reg.ApplyGlobal(name, string(raw), false); !result.OK {
 			t.Fatalf("apply %s: %+v", path, result.Errors)
 		}
 	}

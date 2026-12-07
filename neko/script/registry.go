@@ -24,6 +24,11 @@ import (
 
 // Entry is one persisted script registration.
 type Entry struct {
+	// Owner 是脚本归属：空表示全局脚本，否则是实体 id。
+	//
+	// 存在注册表里，是因为重启重放需要知道脚本该以谁的身份生效——
+	// 规则带着 Owner 才会只作用于属主。
+	Owner     string          `json:"owner,omitempty"`
 	Hash      string          `json:"hash"`
 	Templates map[string]int  `json:"templates"`
 	Rules     map[string]int  `json:"rules"`
@@ -53,7 +58,10 @@ type ApplyError struct {
 
 // ApplyResult mirrors the Python registry result shape.
 type ApplyResult struct {
-	OK       bool          `json:"ok"`
+	OK bool `json:"ok"`
+	// Owner 是这次应用的归属（""=全局），回给调用方是为了让「我到底改到
+	// 哪一层」在结果里看得见，而不是靠推断。
+	Owner    string        `json:"owner,omitempty"`
 	Script   string        `json:"script"`
 	Applied  AppliedCounts `json:"applied"`
 	Removed  AppliedCounts `json:"removed"`
@@ -94,12 +102,21 @@ type Registry struct {
 	// registryPath is the scripts.json location within fs.
 	registryPath string
 	// scriptsDir is the source directory within fs ("" disables source writes).
-	scriptsDir  string
-	entries     map[string]*Entry
-	order       []string
-	sources     map[string]string
-	sink        FunctionSink
-	diagnostics diagnostics.StoreAPI
+	scriptsDir string
+	// entityScriptsFS / entityScriptsRoot 决定实体脚本源落在哪。
+	//
+	// 实体脚本不进 scripts/（那是版本化的内核目录），而是跟实体库并列放在
+	// 数据目录里：data/entities/<转义 id>/scripts/。这样删工作区、备份数据
+	// 都不会误碰内核，实体脚本也不会被当成内核内容发布出去。
+	//
+	// 为 nil 时退回 scriptsDir 下的 entities/<id>/，单机与测试够用。
+	entityScriptsFS   vfs.FS
+	entityScriptsRoot string
+	entries           map[string]*Entry
+	order             []string
+	sources           map[string]string
+	sink              FunctionSink
+	diagnostics       diagnostics.StoreAPI
 }
 
 var scriptNamePattern = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
@@ -148,26 +165,19 @@ func (r *Registry) indexSources() {
 			if !strings.HasSuffix(entry.Name, ".neko") {
 				continue
 			}
+			// 键要带归属：scripts/entities/<实体>/a.neko 与 scripts/a.neko
+			// 是两个不同的脚本，不能按裸名互相覆盖。
+			owner := ownerFromSourcePath(r.scriptsDir, path)
 			name := strings.TrimSuffix(entry.Name, ".neko")
-			if _, exists := sources[name]; !exists {
-				sources[name] = path
+			key := qualifyKey(owner, name)
+			if _, exists := sources[key]; !exists {
+				sources[key] = path
 			}
 		}
 	}
 	r.sourcesMu.Lock()
 	r.sources = sources
 	r.sourcesMu.Unlock()
-}
-
-// sourcePath returns the source file for a script, defaulting to the root.
-func (r *Registry) sourcePath(name string) string {
-	r.sourcesMu.RLock()
-	path, ok := r.sources[name]
-	r.sourcesMu.RUnlock()
-	if ok {
-		return path
-	}
-	return r.scriptsDir + "/" + name + ".neko"
 }
 
 func (r *Registry) load() error {
@@ -227,15 +237,36 @@ func (r *Registry) Get(name string) *Entry {
 	return r.entries[name]
 }
 
+// ApplyOptions 是一次脚本应用的全部输入。
+//
+// Owner 为空就是全局脚本——这是默认，也是历史上唯一存在的形态，所以
+// 老调用方把 Owner 留空即可保持原有行为。
+type ApplyOptions struct {
+	// Owner 是脚本归属："" = 全局；否则是实体 id（如 `角色:猫猫`）。
+	Owner string
+	Name  string
+	Text  string
+	// Force 跳过「hash 没变就 noop」的短路。
+	Force bool
+}
+
 // Apply parses and compiles a script, replacing any previous registration.
-func (r *Registry) Apply(name, text string, force bool) *ApplyResult {
-	return r.applyScript(name, text, force, true)
+func (r *Registry) Apply(opts ApplyOptions) *ApplyResult {
+	return r.applyScript(opts, true)
+}
+
+// ApplyGlobal 是全局脚本的简写，保留给不需要关心归属的调用方。
+func (r *Registry) ApplyGlobal(name, text string, force bool) *ApplyResult {
+	return r.Apply(ApplyOptions{Name: name, Text: text, Force: force})
 }
 
 // applyScript is the shared implementation; persist=false is used by replay so
 // a read-only startup does not rewrite scripts.json.
-func (r *Registry) applyScript(name, text string, force, persist bool) (result *ApplyResult) {
-	result = newApplyResult(name)
+func (r *Registry) applyScript(opts ApplyOptions, persist bool) (result *ApplyResult) {
+	opts.Owner = strings.TrimSpace(opts.Owner)
+	key := qualifyKey(opts.Owner, opts.Name)
+	result = newApplyResult(key)
+	result.Owner = opts.Owner
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result.OK = false
@@ -243,21 +274,26 @@ func (r *Registry) applyScript(name, text string, force, persist bool) (result *
 		}
 		r.recordApplyResult(result, persist)
 	}()
-	if err := validateName(name); err != "" {
+	if err := validateName(opts.Name); err != "" {
 		result.OK = false
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Block: "安全校验", Message: err})
 		return result
 	}
-	newHash := textHash(text)
+	if err := validateOwner(opts.Owner); err != "" {
+		result.OK = false
+		result.Errors = append(result.Errors, ApplyError{Severity: "error", Block: "安全校验", Message: err})
+		return result
+	}
+	newHash := textHash(opts.Text)
 	r.mu.Lock()
-	old := r.entries[name]
-	if old != nil && old.Hash == newHash && !force {
+	old := r.entries[key]
+	if old != nil && old.Hash == newHash && !opts.Force {
 		r.mu.Unlock()
 		result.Noop = true
 		return result
 	}
 	r.mu.Unlock()
-	prepared := r.prepareScript(name, text)
+	prepared := r.prepareScript(key, opts.Owner, opts.Name, opts.Text)
 	result.Warnings = append(result.Warnings, prepared.Warnings...)
 	if len(prepared.Errors) > 0 {
 		result.OK = false
@@ -266,20 +302,24 @@ func (r *Registry) applyScript(name, text string, force, persist bool) (result *
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if old := r.entries[name]; old != nil && old.Hash == newHash && !force {
+	if old := r.entries[key]; old != nil && old.Hash == newHash && !opts.Force {
 		result.Noop = true
 		return result
 	}
-	r.commitLocked(result, name, text, newHash, prepared, persist)
+	r.commitLocked(result, opts, key, newHash, prepared, persist)
 	return result
 }
 
 // Remove drops a script and releases its templates and rules.
-func (r *Registry) Remove(name string) *ApplyResult {
-	result := &ApplyResult{OK: true, Script: name, Errors: []ApplyError{}, Warnings: []ApplyError{}}
+//
+// owner 为空表示全局脚本；实体脚本必须给 owner，否则会去删同名的全局脚本。
+func (r *Registry) Remove(owner, name string) *ApplyResult {
+	owner = strings.TrimSpace(owner)
+	key := qualifyKey(owner, name)
+	result := &ApplyResult{OK: true, Owner: owner, Script: key, Errors: []ApplyError{}, Warnings: []ApplyError{}}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	entry, ok := r.entries[name]
+	entry, ok := r.entries[key]
 	if !ok {
 		return result
 	}
@@ -299,11 +339,11 @@ func (r *Registry) Remove(name string) *ApplyResult {
 		}
 		return result
 	}
-	delete(r.entries, name)
-	r.order = removeName(r.order, name)
+	delete(r.entries, key)
+	r.order = removeName(r.order, key)
 	r.releaseLocked(entry, result, true)
 	if r.diagnostics != nil {
-		r.diagnostics.ClearByScript(name)
+		r.diagnostics.ClearByScript(key)
 	}
 	if r.sink != nil {
 		r.sink.UnregisterFuncs(entry.Funcs)
@@ -314,7 +354,7 @@ func (r *Registry) Remove(name string) *ApplyResult {
 		result.Errors = append(result.Errors, ApplyError{Severity: "error", Message: "保存注册表失败: " + err.Error()})
 		result.OK = false
 	}
-	if err := r.scriptsFS.Remove(r.sourcePath(name)); err != nil {
+	if err := r.removeSource(owner, name); err != nil {
 		result.Warnings = append(result.Warnings, ApplyError{Severity: "warning", Message: "源文件删除失败: " + err.Error()})
 	}
 	return result
@@ -353,19 +393,23 @@ func (r *Registry) refCountLocked(kind, name string) int {
 	return count
 }
 
-func (r *Registry) writeSourceLocked(name, text string) error {
+func (r *Registry) writeSourceLocked(owner, name, text string) error {
 	if r.scriptsDir == "" {
 		return nil
 	}
 	if err := validateName(name); err != "" {
 		return fmt.Errorf("%s", err)
 	}
-	if err := r.scriptsFS.MkdirAll(r.scriptsDir); err != nil {
+	if err := validateOwner(owner); err != "" {
+		return fmt.Errorf("%s", err)
+	}
+	fs, dir := r.sourceFSFor(owner)
+	if err := fs.MkdirAll(dir); err != nil {
 		return err
 	}
 	// 虚拟树没有符号链接，所以历史上那段 symlink 拒绝逻辑没有意义；
 	// 越界防护由 vfs 的 ErrInvalidPath 承担。
-	return r.scriptsFS.WriteFile(r.sourcePath(name), []byte(text), vfs.WriteOptions{
+	return fs.WriteFile(r.sourcePath(owner, name), []byte(text), vfs.WriteOptions{
 		Author: "registry", CreateParents: true,
 	})
 }
@@ -377,15 +421,16 @@ func (r *Registry) BootstrapFromSources() (ReplayResult, error) {
 	r.indexSources()
 	sources := make(map[string][]byte, len(r.sources))
 	names := make([]string, 0, len(r.sources))
-	for name := range r.sources {
-		raw, err := r.scriptsFS.ReadFile(r.sourcePath(name))
+	for key := range r.sources {
+		owner, name := splitKey(key)
+		raw, err := r.readSource(owner, name)
 		if err != nil {
-			out.Failed = append(out.Failed, name)
-			out.Details[name] = append(out.Details[name], err.Error())
+			out.Failed = append(out.Failed, key)
+			out.Details[key] = append(out.Details[key], err.Error())
 			continue
 		}
-		sources[name] = raw
-		names = append(names, name)
+		sources[key] = raw
+		names = append(names, key)
 	}
 	// 按依赖顺序应用：模板 → 组合（@实体）→ 函数 → 规则。
 	// 只按名字排序时，先应用 @实体 组合会因父模板尚未注册而失败。
@@ -396,16 +441,17 @@ func (r *Registry) BootstrapFromSources() (ReplayResult, error) {
 		}
 		return names[i] < names[j]
 	})
-	for _, scriptName := range names {
-		raw := sources[scriptName]
-		result := r.Apply(scriptName, string(raw), true)
+	for _, key := range names {
+		owner, scriptName := splitKey(key)
+		raw := sources[key]
+		result := r.Apply(ApplyOptions{Owner: owner, Name: scriptName, Text: string(raw), Force: true})
 		if result.OK {
-			out.Replayed = append(out.Replayed, scriptName)
+			out.Replayed = append(out.Replayed, key)
 			continue
 		}
-		out.Failed = append(out.Failed, scriptName)
+		out.Failed = append(out.Failed, key)
 		for _, item := range result.Errors {
-			out.Details[scriptName] = append(out.Details[scriptName], item.Message)
+			out.Details[key] = append(out.Details[key], item.Message)
 		}
 	}
 	return out, nil
@@ -422,25 +468,26 @@ type ReplayResult struct {
 // ReplayAll re-applies every registered script from its source file.
 func (r *Registry) ReplayAll() ReplayResult {
 	out := ReplayResult{Replayed: []string{}, Skipped: []string{}, Failed: []string{}, Details: map[string][]string{}}
-	for _, name := range r.List() {
+	for _, key := range r.List() {
+		owner, name := splitKey(key)
 		if validateName(name) != "" {
-			out.Failed = append(out.Failed, name)
+			out.Failed = append(out.Failed, key)
 			continue
 		}
-		path := r.sourcePath(name)
+		path := r.sourcePath(owner, name)
 		raw, err := r.scriptsFS.ReadFile(path)
 		if err != nil {
-			out.Skipped = append(out.Skipped, name)
-			r.recordSkipped(name, err)
+			out.Skipped = append(out.Skipped, key)
+			r.recordSkipped(key, err)
 			continue
 		}
-		result := r.applyScript(name, string(raw), true, false)
+		result := r.applyScript(ApplyOptions{Owner: owner, Name: name, Text: string(raw), Force: true}, false)
 		if result.OK {
-			out.Replayed = append(out.Replayed, name)
+			out.Replayed = append(out.Replayed, key)
 		} else {
-			out.Failed = append(out.Failed, name)
+			out.Failed = append(out.Failed, key)
 			for _, item := range result.Errors {
-				out.Details[name] = append(out.Details[name], item.Message)
+				out.Details[key] = append(out.Details[key], item.Message)
 			}
 		}
 	}

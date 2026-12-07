@@ -1,0 +1,327 @@
+// ownership_test.go 固定脚本隔离的三条边界：
+// 规则只作用于属主、实体脚本不碰别的角色、定义不跨归属重名。
+package registry
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/RuiCat/Neko/neko/engine"
+	"github.com/RuiCat/Neko/neko/entity"
+	"github.com/RuiCat/Neko/vfs/osfs"
+)
+
+// newOwnershipRegistry 建一个带引擎的注册表，用来验证规则真的按属主过滤。
+func newOwnershipRegistry(t *testing.T) (*Registry, RegistryStore, *engine.StateMachine) {
+	t.Helper()
+	dir := t.TempDir()
+	store := entity.NewStore(dir)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	machine := engine.New(store)
+	reg, err := New(store, machine, osfs.New(filepath.Join(dir, "scripts.json")), "scripts.json", "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg, store, machine
+}
+
+// seedRoles 建两个角色实体，模拟「猫猫」和「梦梦」。
+func seedRoles(t *testing.T, store RegistryStore) {
+	t.Helper()
+	if _, err := store.CreateWithTypes("角色:猫猫", []string{"角色基础"}, map[string]any{
+		"基础": map[string]any{"名字": "猫猫"},
+		// 字段要在数据里存在，规则才能写它——引擎不往未声明的路径写值。
+		// 条件用数值：引擎对空串的相等判断不成立，`$.标记 = ""` 不会命中。
+		"标记": "",
+		"数":  0,
+	}, nil); err != nil {
+		t.Fatalf("建猫猫失败: %v", err)
+	}
+	if _, err := store.CreateWithTypes("角色:梦梦", []string{"角色基础"}, map[string]any{
+		"基础": map[string]any{"名字": "梦梦"},
+		"标记": "",
+		"数":  0,
+	}, nil); err != nil {
+		t.Fatalf("建梦梦失败: %v", err)
+	}
+}
+
+// TestEntityRuleOnlyTouchesOwner 是隔离的核心：同一条规则定义在猫猫名下，
+// 只能改猫猫，梦梦一个字段都不许动。
+func TestEntityRuleOnlyTouchesOwner(t *testing.T) {
+	reg, store, machine := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	result := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫",
+		Name:  "cat_rule",
+		Text: `@规则[$] {
+  id: catMark
+  $.数 >= 0 {
+    $.标记 = "被猫猫的规则改过"
+  }
+}`,
+	})
+	if !result.OK {
+		t.Fatalf("apply 失败: %+v", result.Errors)
+	}
+
+	machine.Tick("")
+
+	cat := store.Get("角色:猫猫")
+	if cat == nil {
+		t.Fatal("猫猫不见了")
+	}
+	if got := cat.Data["标记"]; got != "被猫猫的规则改过" {
+		t.Fatalf("猫猫应被改到，实际 %v", got)
+	}
+	yume := store.Get("角色:梦梦")
+	if yume == nil {
+		t.Fatal("梦梦不见了")
+	}
+	if got := yume.Data["标记"]; got == "被猫猫的规则改过" {
+		t.Fatal("梦梦不该被猫猫的规则改到")
+	}
+}
+
+// TestGlobalRuleStillTouchesEveryone 反过来确认全局规则没被这次改动误伤。
+func TestGlobalRuleStillTouchesEveryone(t *testing.T) {
+	reg, store, machine := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	result := reg.Apply(ApplyOptions{
+		Name: "global_rule",
+		Text: `@规则[$[角色基础]] {
+  id: globalMark
+  $.数 >= 0 {
+    $.标记 = "全局"
+  }
+}`,
+	})
+	if !result.OK {
+		t.Fatalf("apply 失败: %+v", result.Errors)
+	}
+
+	machine.Tick("")
+
+	for _, id := range []string{"角色:猫猫", "角色:梦梦"} {
+		ent := store.Get(id)
+		if ent == nil {
+			t.Fatalf("%s 不见了", id)
+		}
+		if got := ent.Data["标记"]; got != "全局" {
+			t.Fatalf("全局规则应改到 %s，实际 %v", id, got)
+		}
+	}
+}
+
+// TestEntityScriptCannotTouchOtherRole 是「角色层的定义约束」：
+// 猫猫的脚本写梦梦，编译期就该拒绝，而不是运行到一半才发现。
+func TestEntityScriptCannotTouchOtherRole(t *testing.T) {
+	reg, store, _ := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	result := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫",
+		Name:  "cat_cross",
+		Text: `@规则[角色:梦梦] {
+  id: catCross
+  $.数 >= 0 {
+    $.标记 = "被猫猫改了"
+  }
+}`,
+	})
+	if result.OK {
+		t.Fatal("猫猫的脚本改梦梦应当被拒绝")
+	}
+	found := false
+	for _, item := range result.Errors {
+		if item.Block == "角色边界" && strings.Contains(item.Message, "角色:梦梦") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应报角色边界错误，实际 %+v", result.Errors)
+	}
+}
+
+// TestEntityScriptMayTouchWorldEntities 确认隔离没把世界锁死：
+// 写共享实体（苹果）必须放行——世界是大家共用的。
+func TestEntityScriptMayTouchWorldEntities(t *testing.T) {
+	reg, store, _ := newOwnershipRegistry(t)
+	seedRoles(t, store)
+	if _, err := store.CreateWithTypes("苹果", []string{"食物"}, map[string]any{"数量": 1}, nil); err != nil {
+		t.Fatalf("建苹果失败: %v", err)
+	}
+
+	result := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫",
+		Name:  "cat_eat",
+		Text: `@规则[$] {
+  id: catEatApple
+  苹果.数量 in {1, 0} {
+    苹果.数量 = 0
+  }
+}`,
+	})
+	if !result.OK {
+		t.Fatalf("改共享实体苹果不该被拒绝: %+v", result.Errors)
+	}
+}
+
+// TestEntityScriptCannotShadowGlobalTemplate 是「不污染全局」的直接验证。
+func TestEntityScriptCannotShadowGlobalTemplate(t *testing.T) {
+	reg, store, _ := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	if !applyText(t, reg, "base", `@定义 角色基础 { "体力": 100 }`).OK {
+		t.Fatal("全局模板应能应用")
+	}
+
+	result := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫",
+		Name:  "cat_shadow",
+		Text:  `@定义 角色基础 { "体力": 1 }`,
+	})
+	if result.OK {
+		t.Fatal("实体脚本覆盖全局模板应当被拒绝")
+	}
+	found := false
+	for _, item := range result.Errors {
+		if item.Block == "归属冲突" && strings.Contains(item.Message, "角色基础") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应报归属冲突，实际 %+v", result.Errors)
+	}
+}
+
+// TestEntityScriptCannotReuseGlobalRuleID 覆盖规则 id 的跨归属重名。
+func TestEntityScriptCannotReuseGlobalRuleID(t *testing.T) {
+	reg, store, _ := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	if !applyText(t, reg, "base", `@规则[$] {
+  id: sharedId
+  $.数 >= 0 {
+    $.标记 = "全局"
+  }
+}`).OK {
+		t.Fatal("全局规则应能应用")
+	}
+
+	result := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫",
+		Name:  "cat_dup",
+		Text: `@规则[$] {
+  id: sharedId
+  $.数 >= 0 {
+    $.标记 = "猫猫"
+  }
+}`,
+	})
+	if result.OK {
+		t.Fatal("复用全局规则 id 应当被拒绝")
+	}
+}
+
+// TestEntityScriptsAreIsolatedFromEachOther 两个实体的同名脚本互不覆盖。
+func TestEntityScriptsAreIsolatedFromEachOther(t *testing.T) {
+	reg, store, machine := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	body := func(mark string) string {
+		return `@规则[$] {
+  id: ` + mark + `Rule
+  $.数 >= 0 {
+    $.标记 = "` + mark + `"
+  }
+}`
+	}
+	if r := reg.Apply(ApplyOptions{Owner: "角色:猫猫", Name: "daily", Text: body("cat")}); !r.OK {
+		t.Fatalf("猫猫脚本失败: %+v", r.Errors)
+	}
+	if r := reg.Apply(ApplyOptions{Owner: "角色:梦梦", Name: "daily", Text: body("yume")}); !r.OK {
+		t.Fatalf("梦梦脚本失败: %+v", r.Errors)
+	}
+
+	machine.Tick("")
+
+	if got := store.Get("角色:猫猫").Data["标记"]; got != "cat" {
+		t.Fatalf("猫猫应被自己的脚本改到，实际 %v", got)
+	}
+	if got := store.Get("角色:梦梦").Data["标记"]; got != "yume" {
+		t.Fatalf("梦梦应被自己的脚本改到，实际 %v", got)
+	}
+}
+
+// TestEntityScriptWritesToOwnDirectory 固定实体脚本的落盘位置。
+func TestEntityScriptWritesToOwnDirectory(t *testing.T) {
+	reg, store, _ := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	if r := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫",
+		Name:  "daily",
+		Text: `@规则[$] {
+  id: catDaily
+  $.数 >= 0 {
+    $.标记 = "1"
+  }
+}`,
+	}); !r.OK {
+		t.Fatalf("apply 失败: %+v", r.Errors)
+	}
+
+	path, err := reg.safeSourcePath("角色:猫猫", "daily")
+	if err != nil {
+		t.Fatalf("路径解析失败: %v", err)
+	}
+	if want := "scripts/entities/角色_x003a_猫猫/daily.neko"; path != want {
+		t.Fatalf("落盘路径 got %q, want %q", path, want)
+	}
+	if _, err := reg.ReadScript("角色:猫猫", "daily"); err != nil {
+		t.Fatalf("应能读回实体脚本: %v", err)
+	}
+	// 全局脚本不该被这条影响
+	if _, err := reg.ReadScript("", "daily"); err == nil {
+		t.Fatal("实体脚本不该出现在全局命名空间")
+	}
+}
+
+// TestEntityScriptCannotTargetMissingEntity 固定一条容易漏的边界：
+// 目标实体还不存在时也必须拒绝。
+//
+// 否则这条规则会静静躺在注册表里，等目标一建出来就开始对它生效——那时候
+// 已经没人记得它是谁写的了。
+func TestEntityScriptCannotTargetMissingEntity(t *testing.T) {
+	reg, store, _ := newOwnershipRegistry(t)
+	seedRoles(t, store)
+
+	result := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫",
+		Name:  "cat_ghost",
+		Text: `@规则[角色:还没建的家伙] {
+  id: catGhost
+  $.数 >= 0 {
+    $.标记 = "x"
+  }
+}`,
+	})
+	if result.OK {
+		t.Fatal("指向不存在实体的规则主体也应当被拒绝")
+	}
+	found := false
+	for _, item := range result.Errors {
+		if item.Block == "角色边界" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应报角色边界错误，实际 %+v", result.Errors)
+	}
+}
