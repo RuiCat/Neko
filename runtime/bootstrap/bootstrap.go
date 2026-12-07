@@ -317,7 +317,7 @@ func New(options Options) (*Runtime, error) {
 		Assembler:       assembler,
 		DataDir:         options.DataDir,
 		ScriptsDir:      options.ScriptsDir,
-		EmoteDir:        resolveEmoteDir(options, domainConfig),
+		EmoteDir:        resolveEmoteDir(options, domainConfig, options.DataDir),
 	}
 	runtime.startNightly(options)
 	return runtime, nil
