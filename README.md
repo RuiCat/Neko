@@ -14,6 +14,7 @@
 ```text
 go.work
 ├── config/     域词汇配置（所有模块的种子）
+├── mcp/        MCP 框架层：能力组注册 + 结果约定（零业务依赖）
 ├── neko/       领域层：.neko 语言、实体、引擎、脚本、flow
 ├── store/      持久化：hardstate / journal / sessionboard
 ├── persona/    人格补偿与记忆：gate / memory / learn / blackboard / compensation
@@ -24,6 +25,7 @@ go.work
 ```
 
 依赖方向单向：`config ← neko ← store ← persona ← pipeline ← runtime ← cmd`
+`mcp` 是横向框架层，不依赖任何业务模块，只被 `runtime` 依赖。
 （方向从右到左依赖，无环；实测于 `go list`）。
 
 常用命令：

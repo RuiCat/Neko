@@ -9,6 +9,7 @@ require (
 
 require (
 	github.com/RuiCat/Neko/config v0.0.0
+	github.com/RuiCat/Neko/mcp v0.0.0
 	github.com/RuiCat/Neko/neko v0.0.0
 	github.com/RuiCat/Neko/persona v0.0.0
 	github.com/RuiCat/Neko/pipeline v0.0.0
@@ -26,6 +27,7 @@ require (
 
 replace (
 	github.com/RuiCat/Neko/config => ../config
+	github.com/RuiCat/Neko/mcp => ../mcp
 	github.com/RuiCat/Neko/neko => ../neko
 	github.com/RuiCat/Neko/persona => ../persona
 	github.com/RuiCat/Neko/pipeline => ../pipeline
