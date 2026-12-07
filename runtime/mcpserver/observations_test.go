@@ -10,7 +10,7 @@ import (
 )
 
 // wireObservations attaches a fresh bus and the built-in policy to the fixture.
-func wireObservations(t *testing.T, fx *tickFixture) *observation.Bus {
+func wireObservations(t *testing.T, fx *tickFixture) observation.BusAPI {
 	t.Helper()
 	bus := observation.NewBus()
 	fx.server.SetObservations(bus, observation.DefaultPolicy())

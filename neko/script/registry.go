@@ -83,20 +83,20 @@ type Registry struct {
 	mu          sync.Mutex
 	sourcesMu   sync.RWMutex
 	store       RegistryStore
-	engine      *engine.StateMachine
+	engine      RegistryEngine
 	path        string
 	scriptsDir  string
 	entries     map[string]*Entry
 	order       []string
 	sources     map[string]string
 	sink        FunctionSink
-	diagnostics *diagnostics.Store
+	diagnostics diagnostics.StoreAPI
 }
 
 var scriptNamePattern = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 
 // New loads scripts.json and returns a registry.
-func New(store RegistryStore, machine *engine.StateMachine, path, scriptsDir string) (*Registry, error) {
+func New(store RegistryStore, machine RegistryEngine, path, scriptsDir string) (*Registry, error) {
 	reg := &Registry{
 		store: store, engine: machine, path: path, scriptsDir: scriptsDir,
 		entries: map[string]*Entry{},
@@ -194,7 +194,7 @@ func (r *Registry) List() []string {
 func (r *Registry) SetFunctionSink(sink FunctionSink) { r.sink = sink }
 
 // SetDiagnostics wires the shared diagnostic store (optional).
-func (r *Registry) SetDiagnostics(store *diagnostics.Store) { r.diagnostics = store }
+func (r *Registry) SetDiagnostics(store diagnostics.StoreAPI) { r.diagnostics = store }
 
 // Get returns one entry.
 func (r *Registry) Get(name string) *Entry {
@@ -564,4 +564,13 @@ type RegistryStore interface {
 	entity.Store
 	entity.TemplatePersister
 	entity.TemplateLister
+}
+
+// RegistryEngine is what the registry needs from the rule engine: the generic
+// Machine surface plus the clamp-cache invalidation it triggers right after a
+// template change. Declared here so a backend without such a cache does not have
+// to implement it.
+type RegistryEngine interface {
+	engine.Machine
+	engine.BoundsInvalidator
 }

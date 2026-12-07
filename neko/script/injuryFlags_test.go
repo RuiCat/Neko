@@ -16,7 +16,7 @@ import (
 
 // loadRepoScripts bootstraps every .neko under <repo>/scripts in dependency
 // order (@定义 -> @实体 -> @函数 -> 其余) so composition parents exist.
-func loadRepoScripts(t *testing.T, store RegistryStore, machine *engine.StateMachine, funcs *function.Executor, ev *events.System, dataDir string) {
+func loadRepoScripts(t *testing.T, store RegistryStore, machine RegistryEngine, funcs *function.Executor, ev *events.System, dataDir string) {
 	t.Helper()
 	root := filepath.Join("..", "..", "scripts")
 	var files []string

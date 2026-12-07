@@ -51,7 +51,7 @@ func (s *Server) handleObservations(r *http.Request) response {
 		"truncated":     selection.Truncated,
 		"dropped":       selection.Dropped,
 		"budget":        policy.BudgetOf(),
-		"policyVersion": policy.Version,
+		"policyVersion": policy.VersionAt(),
 	}, note: "scope=" + scope + " events=" + strconv.Itoa(len(selection.Events))}
 }
 
@@ -88,7 +88,7 @@ func (s *Server) handleObservationStreams(r *http.Request) response {
 
 // observationBus returns the runtime's shared bus, or a private empty bus when
 // the runtime was assembled without one (tests and embedders).
-func (s *Server) observationBus() *observation.Bus {
+func (s *Server) observationBus() observation.BusAPI {
 	if s.runtime == nil || s.runtime.Observations == nil {
 		return observation.NewBus()
 	}
@@ -96,7 +96,7 @@ func (s *Server) observationBus() *observation.Bus {
 }
 
 // observationPolicy returns the active policy, falling back to the built-in one.
-func (s *Server) observationPolicy() *observation.Policy {
+func (s *Server) observationPolicy() observation.PolicyAPI {
 	if s.runtime == nil || s.runtime.ObservationRule == nil {
 		return observation.DefaultPolicy()
 	}

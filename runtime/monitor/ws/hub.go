@@ -14,7 +14,7 @@ import (
 // Deps is the read-only runtime surface the hub snapshots.
 type Deps struct {
 	Store       entity.Store
-	Diagnostics *diagnostics.Store
+	Diagnostics diagnostics.StoreAPI
 	ReadOnly    bool
 	Version     string
 }

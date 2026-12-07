@@ -11,7 +11,7 @@ import (
 
 // SetObservations wires the shared observation bus and its policy. Without it
 // the tick behaves exactly as before, with no observation side effect.
-func (s *Server) SetObservations(bus *observation.Bus, policy *observation.Policy) {
+func (s *Server) SetObservations(bus observation.BusAPI, policy observation.PolicyAPI) {
 	s.observations = bus
 	s.observationPolicy = policy
 }
@@ -48,11 +48,11 @@ func (s *Server) seedObservations(entityID string, state map[string]any) {
 
 // Observations returns the observation bus, or nil when the server was built
 // without one (tests and embedders).
-func (s *Server) Observations() *observation.Bus { return s.observations }
+func (s *Server) Observations() observation.BusAPI { return s.observations }
 
 // ObservationPolicy returns the active policy, falling back to the built-in one
 // so read paths never have to guard against nil.
-func (s *Server) ObservationPolicy() *observation.Policy {
+func (s *Server) ObservationPolicy() observation.PolicyAPI {
 	if s.observationPolicy == nil {
 		return observation.DefaultPolicy()
 	}

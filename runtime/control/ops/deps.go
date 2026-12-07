@@ -59,7 +59,7 @@ func Internal(format string, args ...any) *Error {
 // Deps are the assembled stores one operation acts on.
 type Deps struct {
 	Store         entity.Store
-	Machine       *engine.StateMachine
+	Machine       engine.Machine
 	Experts       *memory.Set
 	DataDir       string
 	CandidatesTTL time.Duration

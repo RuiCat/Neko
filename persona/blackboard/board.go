@@ -126,3 +126,16 @@ func (b *Board) checkSizeLocked(previous any) error {
 	}
 	return fmt.Errorf("blackboard: 序列化 %d 字节超过上限 %d", len(raw), MAX_SERIALIZED_BYTES)
 }
+
+// BoardAPI is what the tick path and the assembler need from the round board.
+type BoardAPI interface {
+	Reader
+	SetEvent(event Event) error
+	SetSnapshot(snapshot hardstate.Snapshot) error
+	SetConstraints(constraints Constraints) error
+	Event() Event
+	Snapshot() hardstate.Snapshot
+	Constraints() Constraints
+}
+
+var _ BoardAPI = (*Board)(nil)

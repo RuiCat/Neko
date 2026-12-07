@@ -39,7 +39,7 @@ func (s *Server) handleTurnContext(r *http.Request) response {
 		"turn_id":      snapshotID,
 		"entity":       entityID,
 		"snapshot":     snapshot,
-		"gate":         map[string]any{"active": active, "version": gate.VersionOf(s.runtime.Assembler.Gate)},
+		"gate":         map[string]any{"active": active, "version": gate.VersionOf(s.runtime.Assembler.Gate())},
 		"compensation": pkg,
 	}}
 }

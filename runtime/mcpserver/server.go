@@ -31,13 +31,13 @@ import (
 // Server bundles the engine components behind one MCP server.
 type Server struct {
 	store       entity.Store
-	machine     *engine.StateMachine
+	machine     engine.Machine
 	registry    *registry.Registry
 	logger      *engine.StateLogger
 	dataDir     string
 	bridge      *events.Bridge
 	eventBus    *events.Bus
-	diagnostics *diagnostics.Store
+	diagnostics diagnostics.StoreAPI
 	// contextDriver enables the context_list/context_send tools when set.
 	contextDriver *driver.Driver
 	// contextTools registers the cross-context tools; the dsh-mcp entry sets it.
@@ -51,23 +51,23 @@ type Server struct {
 	tickObserver func(engine.TickResult)
 	// journal writes one TurnRecord per tick when enabled; the snapshot
 	// sequence and schema are fixed at wiring time.
-	journal         *journal.Writer
-	journalSequence *hardstate.Sequence
+	journal         journal.WriterAPI
+	journalSequence hardstate.Sequencer
 	hardStateSchema hardstate.Schema
 	// sessionMu guards sessionID, updated by the control plane.
 	sessionMu sync.RWMutex
 	sessionID string
 	// board and assembler enable the compensation dry-run per tick.
-	board     *blackboard.Board
-	assembler *compensation.Assembler
+	board     blackboard.BoardAPI
+	assembler compensation.AssemblerAPI
 	// teachMu serializes teacher-sample appends; trainMu keeps one training run
 	// at a time (the pipeline writes shared work dirs and model files).
 	teachMu sync.Mutex
 	trainMu sync.Mutex
 	// observations records every tick's net changes and direct writes; nil
 	// disables the observation side effect without changing tick behavior.
-	observations      *observation.Bus
-	observationPolicy *observation.Policy
+	observations      observation.BusAPI
+	observationPolicy observation.PolicyAPI
 	// boardPublisher forwards script push messages to the session board; nil
 	// disables the board side effect without changing tick behavior.
 	boardPublisherMu sync.RWMutex
@@ -85,7 +85,7 @@ type Server struct {
 }
 
 // New builds an MCP server over an initialized store, engine and registry.
-func New(store entity.Store, machine *engine.StateMachine, reg *registry.Registry) *Server {
+func New(store entity.Store, machine engine.Machine, reg *registry.Registry) *Server {
 	return &Server{store: store, machine: machine, registry: reg}
 }
 
@@ -94,7 +94,7 @@ func (s *Server) SetStateLogger(logger *engine.StateLogger) { s.logger = logger 
 
 // SetJournal enables one TurnRecord per finished tick. The sequence and schema
 // are fixed at wiring time; appends never block the tick gate.
-func (s *Server) SetJournal(writer *journal.Writer, sequence *hardstate.Sequence, schema hardstate.Schema) {
+func (s *Server) SetJournal(writer journal.WriterAPI, sequence hardstate.Sequencer, schema hardstate.Schema) {
 	s.journal = writer
 	s.journalSequence = sequence
 	s.hardStateSchema = schema
@@ -111,7 +111,7 @@ func (s *Server) SetSessionID(id string) {
 // SetLearningLoop enables the compensation dry-run: every journaled tick
 // builds a package from the board and attaches the activated experts. No
 // remote model is called here; that arrives with the LLM adapter.
-func (s *Server) SetLearningLoop(board *blackboard.Board, assembler *compensation.Assembler) {
+func (s *Server) SetLearningLoop(board blackboard.BoardAPI, assembler compensation.AssemblerAPI) {
 	s.board = board
 	s.assembler = assembler
 }
@@ -130,7 +130,7 @@ func (s *Server) SetDataDir(path string) { s.dataDir = path }
 func (s *Server) SetEventBridge(bridge *events.Bridge) { s.bridge = bridge }
 
 // SetDiagnostics wires the shared diagnostic store (optional).
-func (s *Server) SetDiagnostics(store *diagnostics.Store) { s.diagnostics = store }
+func (s *Server) SetDiagnostics(store diagnostics.StoreAPI) { s.diagnostics = store }
 
 // SetTickObserver registers the tick observer. The callback runs outside
 // tickMu and must not call RunTick/TryRunTick/WithStateWrite/Store.Save; see

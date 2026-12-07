@@ -11,7 +11,7 @@ import (
 
 // SeedEntity appends one baseline event per non-noise leaf path of an entity's
 // state and returns how many it wrote.
-func SeedEntity(bus *Bus, policy *Policy, entityID string, state map[string]any) int {
+func SeedEntity(bus BusAPI, policy PolicyAPI, entityID string, state map[string]any) int {
 	if bus == nil || len(state) == 0 {
 		return 0
 	}

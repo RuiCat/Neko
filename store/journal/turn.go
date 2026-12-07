@@ -16,7 +16,7 @@ import (
 type TurnOptions struct {
 	Entities  []*entity.Entity
 	Schema    hardstate.Schema
-	Sequence  *hardstate.Sequence
+	Sequence  hardstate.Sequencer
 	SessionID string
 	Now       time.Time
 }

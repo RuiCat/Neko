@@ -64,23 +64,23 @@ type Options struct {
 type Runtime struct {
 	Config      config.Config
 	Store       entity.Store
-	Machine     *engine.StateMachine
+	Machine     engine.Machine
 	Funcs       *function.Executor
 	Events      *events.System
 	Registry    *registry.Registry
-	Diagnostics *diagnostics.Store
+	Diagnostics diagnostics.StoreAPI
 	StateLogger *engine.StateLogger
-	Journal     *journal.Writer
+	Journal     journal.WriterAPI
 	// JournalSequence issues snapshot IDs and is seeded from the journal.
-	JournalSequence *hardstate.Sequence
+	JournalSequence hardstate.Sequencer
 	// HardState defines which fields the snapshot captures.
 	HardState hardstate.Schema
-	Board     *blackboard.Board
+	Board     blackboard.BoardAPI
 	// Observations is the append-only change stream behind every push; the tick
 	// writes it and the control plane serves it.
-	Observations *observation.Bus
+	Observations observation.BusAPI
 	// ObservationRule decides which paths are worth pushing.
-	ObservationRule *observation.Policy
+	ObservationRule observation.PolicyAPI
 	// SessionBoards keeps the workspace/global session boards; the control
 	// plane's /boards routes read and write it.
 	SessionBoards *sessionboard.Store
@@ -88,7 +88,7 @@ type Runtime struct {
 	Experts *memory.Set
 	// ExpertsPath is where the expert contexts are persisted.
 	ExpertsPath string
-	Assembler   *compensation.Assembler
+	Assembler   compensation.AssemblerAPI
 	DataDir     string
 	ScriptsDir  string
 	// EmoteDir is passed to the emote_find backend.
@@ -178,7 +178,7 @@ func New(options Options) (*Runtime, error) {
 	} else {
 		sequence.SetLast(maxSeq)
 	}
-	var journalWriter *journal.Writer
+	var journalWriter journal.WriterAPI
 	if options.Journal {
 		journalWriter = journal.NewWriter(journalDir)
 	}
