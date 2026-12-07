@@ -31,9 +31,9 @@ type provider struct {
 	seen []string
 }
 
-func (p *provider) Snapshot(partition string) (any, error) {
+func (p *provider) Snapshot(partition string, topics []string) (Snapshot, error) {
 	p.seen = append(p.seen, partition)
-	return map[string]any{"partition": partition}, nil
+	return Snapshot{Topics: map[string]any{"state": map[string]any{"partition": partition}}}, nil
 }
 
 // TestPublishOnlyReachesOwningPartition 是核心断言：

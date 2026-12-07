@@ -1,4 +1,4 @@
-// frame.go 定义帧词汇。代码不写业务 topic —— topic 是注册时给的名字。
+// frame.go 定义帧词汇。库不写死任何 topic 名 —— topic 是业务给的名字。
 package ws
 
 import "time"
@@ -9,7 +9,7 @@ const (
 	FrameHello = "hello"
 	// FrameSnapshot 是一个 topic 的全量视图。
 	FrameSnapshot = "snapshot"
-	// FrameEvent 是一个增量事件。
+	// FrameEvent 是一个 topic 的增量事件。
 	FrameEvent = "event"
 	// FrameError 是服务端返回的错误。
 	FrameError = "error"
@@ -17,7 +17,7 @@ const (
 
 // 客户端可发的帧。
 const (
-	// ClientSubscribe 订阅一个分区。
+	// ClientSubscribe 订阅（换分区或换 topic 集合）。
 	ClientSubscribe = "subscribe"
 	// ClientUnsubscribe 退订。
 	ClientUnsubscribe = "unsubscribe"
@@ -65,33 +65,72 @@ type SubscribeRequest struct {
 	Partition string `json:"partition"`
 	// Mode 是 snapshot / delta / both。
 	Mode SubscribeMode `json:"mode,omitempty"`
+	// Topics 是订阅的 topic 列表（空表示全收）。
+	Topics []string `json:"topics,omitempty"`
 	// Paths 是字段前缀过滤（空表示不过滤）。
 	Paths []string `json:"paths,omitempty"`
 }
 
-// helloFrame 报告连接身份。
-func helloFrame(seq uint64, version string, now time.Time) map[string]any {
-	return map[string]any{
+// helloFrame 报告连接身份。extra 让业务补充自己的字段（如 readOnly）。
+func helloFrame(seq uint64, version string, extra map[string]any, now time.Time) map[string]any {
+	frame := map[string]any{
 		"type": FrameHello, "seq": seq, "version": version,
 		"serverTime": now.UTC().Format(time.RFC3339Nano),
 	}
+	for key, value := range extra {
+		frame[key] = value
+	}
+	return frame
 }
 
-// snapshotFrame 包一份全量。
-func snapshotFrame(seq uint64, partition string, data any) map[string]any {
+// snapshotFrame 包一份 topic 全量。
+func snapshotFrame(seq uint64, partition, topic string, data any) map[string]any {
 	return map[string]any{
-		"type": FrameSnapshot, "seq": seq, "partition": partition, "data": data,
+		"type": FrameSnapshot, "seq": seq,
+		"partition": partition, "topic": topic, "data": data,
 	}
 }
 
-// eventFrame 包一个增量。
+// eventFrame 包一个通用增量（type=event，payload 在 data 里）。
 func eventFrame(seq uint64, partition, topic string, payload any) map[string]any {
 	return map[string]any{
-		"type": FrameEvent, "seq": seq, "partition": partition, "topic": topic, "data": payload,
+		"type": FrameEvent, "seq": seq,
+		"partition": partition, "topic": topic, "data": payload,
 	}
+}
+
+// TypedEvent 让业务用「以 topic 为帧类型」的形式推送。
+//
+// 有些客户端（包括本仓库的面板）期望 `{"type":"tick","result":...}` 这样的
+// 裸帧，而不是统一的 event 包装。库不判断哪种更好——由业务在 Publish 时选择。
+//
+// 字段为 nil 的那些不会出现在帧里，所以只给要用的字段赋值即可。
+type TypedEvent struct {
+	// Type 是帧类型，通常等于 topic。
+	Type string
+	// Fields 是帧的其余字段（payload 摊平到顶层，不做包装）。
+	Fields map[string]any
 }
 
 // errorFrame 包一个错误。
 func errorFrame(seq uint64, code, message string) map[string]any {
 	return map[string]any{"type": FrameError, "seq": seq, "code": code, "message": message}
+}
+
+// typedFrame 把 TypedEvent 渲染成一帧。
+func typedFrame(seq uint64, event TypedEvent) map[string]any {
+	frame := map[string]any{"type": event.Type, "seq": seq}
+	for key, value := range event.Fields {
+		frame[key] = value
+	}
+	return frame
+}
+
+// sortStrings 是插入排序：topic 数量很少，不值得 import sort。
+func sortStrings(items []string) {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j] < items[j-1]; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
 }

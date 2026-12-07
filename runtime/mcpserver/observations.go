@@ -16,6 +16,14 @@ func (s *Server) SetObservations(bus observation.BusAPI, policy observation.Poli
 	s.observationPolicy = policy
 }
 
+// SetObservationSink 安装观察事件的下游消费者（ws 推送）。
+//
+// Observation v2 是 append-only 流，本身不通知；谁要实时收到就注册在这里。
+// 回调在 tick 内被调用，必须自己保证非阻塞——它的实现方（ws）用有界队列。
+func (s *Server) SetObservationSink(sink func(entityID string, events []observation.Event)) {
+	s.observationSink = sink
+}
+
 // observeTick records one finished tick's net changes on the observation bus.
 // The bus never fails a tick: a broken observation stream only loses detail.
 func (s *Server) observeTick(result engine.TickResult) {
@@ -24,8 +32,18 @@ func (s *Server) observeTick(result engine.TickResult) {
 	}
 	at := time.Now()
 	for _, group := range observation.ChangesFromWrites(result.Writes) {
-		s.observations.AppendAll(observation.EventsForEntity(group.Entity, group.Changes, result.TickID, at))
+		events := observation.EventsForEntity(group.Entity, group.Changes, result.TickID, at)
+		s.observations.AppendAll(events)
+		s.emitObservation(group.Entity, events)
 	}
+}
+
+// emitObservation 把事件交给下游（如果有）。
+func (s *Server) emitObservation(entityID string, events []observation.Event) {
+	if s.observationSink == nil || len(events) == 0 {
+		return
+	}
+	s.observationSink(entityID, events)
 }
 
 // observeDirect records writes that bypass the tick (MCP tools and the control
@@ -34,7 +52,9 @@ func (s *Server) observeDirect(entityID string, changes []observation.Change, so
 	if s.observations == nil || len(changes) == 0 {
 		return
 	}
-	s.observations.AppendAll(observation.EventsForEntity(entityID, changes, "direct:"+source, time.Now()))
+	events := observation.EventsForEntity(entityID, changes, "direct:"+source, time.Now())
+	s.observations.AppendAll(events)
+	s.emitObservation(entityID, events)
 }
 
 // seedObservations records one entity's current non-noise state as the
