@@ -30,6 +30,11 @@ type FuncExistence interface {
 
 // LintAllRules 检查注册表里的全部规则，把问题写进诊断。
 //
+// 两类检查：
+//
+//	· 引用完整性（函数/字段存不存在）—— engine.LintRules 自动扫
+//	· 顺序契约（谁必须先跑）—— ORDER_CONTRACTS 声明式清单
+//
 // 只报告不阻断：脚本本身是合法的（编译过了），只是引用了不存在的东西。
 // 打断启动会让一个小笔误变成整台服务起不来，代价太大。
 func (r *Registry) LintAllRules(funcs FuncExistence) int {
@@ -45,6 +50,9 @@ func (r *Registry) LintAllRules(funcs FuncExistence) int {
 	for _, result := range engine.LintRules(rules, linter, r.pathExists) {
 		reported += r.reportLint(result)
 	}
+	// 顺序契约：声明式的「A 必须早于 B」。自动分析误报太多（见
+	// orderContracts.go 的注释），所以靠这份手工清单。
+	reported += r.reportOrderViolations()
 	return reported
 }
 

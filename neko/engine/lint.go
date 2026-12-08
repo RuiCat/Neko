@@ -281,3 +281,6 @@ var keywordNames = map[string]bool{
 	"and": true, "or": true, "not": true, "in": true,
 	"true": true, "false": true, "null": true,
 }
+
+// NormalizePathPublic 是 normalizePath 的公开版本（给外部包用）。
+func NormalizePathPublic(path string) string { return normalizePath(path) }
