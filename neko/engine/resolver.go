@@ -164,7 +164,14 @@ func (m *StateMachine) clampValue(target *entity.Entity, path string, value any)
 	if !numeric {
 		return value
 	}
-	if low, high, cached := m.cachedBounds(target.Type, path); cached {
+	// 取目标**用于解析模板链的类型**：Type 为空时退回 Types 的第一项。
+	//
+	// `@实例 角色:猫猫 [角色基础, 角色定义:猫娘]` 建出来的实体 Type 是空的，
+	// 类型只在 Types 里。只用 Type 会让 ResolveOrder("") 返回空，
+	// 于是**模板声明的 min/max 全部失效**——实测 主人互动 声明 0–100，
+	// 一路加到 306 都没被夹。
+	typeName := clampTypeName(target)
+	if low, high, cached := m.cachedBounds(typeName, path); cached {
 		if low != nil && number < *low {
 			return *low
 		}
@@ -178,8 +185,8 @@ func (m *StateMachine) clampValue(target *entity.Entity, path string, value any)
 	// WithTemplate avoids GetTemplate's full deep copy; clampValue runs on every
 	// numeric write, so copying whole templates (hundreds of annotation entries)
 	// here dominated tick cost.
-	for _, typeName := range m.store.ResolveOrder(target.Type) {
-		m.store.WithTemplate(typeName, func(template map[string]any) {
+	for _, ancestor := range m.store.ResolveOrder(typeName) {
+		m.store.WithTemplate(ancestor, func(template map[string]any) {
 			annotations, ok := template["__annotations__"].(map[string]any)
 			if !ok {
 				return
@@ -214,7 +221,7 @@ func (m *StateMachine) clampValue(target *entity.Entity, path string, value any)
 			}
 		})
 	}
-	m.storeBounds(target.Type, path, low, high)
+	m.storeBounds(typeName, path, low, high)
 	if low != nil && number < *low {
 		return *low
 	}
@@ -222,4 +229,21 @@ func (m *StateMachine) clampValue(target *entity.Entity, path string, value any)
 		return *high
 	}
 	return value
+}
+
+// clampTypeName 取一个能解析出模板链的类型名。
+//
+// Type 优先（老式单类型实体），为空时退回 Types 的第一项。两者都空说明
+// 这个实体没有模板，clamp 直接跳过——那是对的，没有声明就没有约束。
+func clampTypeName(target *entity.Entity) string {
+	if target == nil {
+		return ""
+	}
+	if strings.TrimSpace(target.Type) != "" {
+		return target.Type
+	}
+	if len(target.Types) > 0 {
+		return target.Types[0]
+	}
+	return ""
 }
