@@ -23,6 +23,12 @@ import (
 // 而且这类调用通常是误操作。
 const MAX_FILE_BYTES = 1 << 20
 
+// MAX_FS_READ_CHUNK 是 fs_read 单次实际返回的字节上限（32 KiB）。
+//
+// 和 dump 的分块读取同一个值：文件可能有一 MiB（MAX_FILE_BYTES），
+// 但一次只该拿 32 KiB —— 「能读」和「该一次读完」是两件事。
+const MAX_FS_READ_CHUNK = 32 * 1024
+
 // workspaceOf 取当前连接绑定的实体工作区。
 //
 // 没有绑定实体时返回错误而不是「用默认实体」：工作区是有归属的数据，
@@ -124,7 +130,9 @@ type fsListArgs struct {
 
 // fsReadArgs 是 fs_read 的参数。
 type fsReadArgs struct {
-	Path string `json:"path" jsonschema:"路径；self:/ 或 shared:/ 开头"`
+	Path     string `json:"path" jsonschema:"路径；self:/ 或 shared:/ 开头"`
+	Offset   int    `json:"offset,omitempty" jsonschema:"从第几个字节开始读；默认 0"`
+	MaxBytes int    `json:"max_bytes,omitempty" jsonschema:"这次读多少字节；留空默认 8 KiB，上限 32 KiB"`
 }
 
 // fsWriteArgs 是 fs_write 的参数。
@@ -196,6 +204,39 @@ func (s *Server) addFileTools(server *sdk.Server) {
 		raw, err := target.ReadFile(rel)
 		if err != nil {
 			return fail("读不到 %s: %s", path, err)
+		}
+		// 分块读：大文件不该一次全进上下文。offset/max_bytes 留空时保持
+		// 原有行为（整份返回），只在显式给了分块参数时切片。
+		if args.Offset > 0 || args.MaxBytes > 0 {
+			offset := args.Offset
+			if offset < 0 {
+				offset = 0
+			}
+			if offset > len(raw) {
+				offset = len(raw)
+			}
+			size := args.MaxBytes
+			if size <= 0 {
+				size = 8 * 1024
+			}
+			if size > MAX_FS_READ_CHUNK {
+				size = MAX_FS_READ_CHUNK
+			}
+			end := offset + size
+			if end > len(raw) {
+				end = len(raw)
+			}
+			return jsonResult(map[string]any{
+				"path": path, "size": len(raw), "offset": offset,
+				"read": end - offset, "eof": end >= len(raw),
+				"content": string(raw[offset:end]),
+				"hint":    fmt.Sprintf("下次 offset=%d", end),
+			})
+		}
+		if len(raw) > MAX_FS_READ_CHUNK {
+			return fail("文件 %s 有 %d 字节，一次读会撑爆上下文；"+
+				"用 max_bytes=%d 分批读（配 offset 往下走）",
+				path, len(raw), MAX_FS_READ_CHUNK)
 		}
 		return jsonResult(map[string]any{"path": path, "size": len(raw), "content": string(raw)})
 	})
