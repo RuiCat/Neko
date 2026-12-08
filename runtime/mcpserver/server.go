@@ -372,17 +372,31 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 			}
 			data = object
 		}
-		// 新建落在「这次调用的视图」上：绑定连接建给自己的库（Router 按策略落位），
-		// 未绑定时落在并集/全局库。
+		// 新建必须走 router 的**放置策略**，而不是当前视图的 primary。
+		//
+		// 视图是「这次调用能看到哪些库」，不是「新东西该放哪」。用视图建
+		// 会把新角色塞进当前调用方的库里——实测绑定猫猫的凭据新建
+		// 角色:梦梦，她直接躺进了猫猫的数据库，永远没有自己的库。
+		//
+		// 放置策略（Router.pick）按类型链判断是不是角色，是就开新库并
+		// 复制模板，那才是唯一正确的答案。
 		store := s.resolveStore(ctx)
+		create := func(name, typeName string, body map[string]any) (*entity.Entity, error) {
+			if s.router != nil {
+				return s.router.Create(name, typeName, body, nil)
+			}
+			return store.Create(name, typeName, body, nil)
+		}
 		if err := s.WithStateWrite(func() error {
-			if _, err := store.Create(args.Name, args.Type, data, nil); err != nil {
+			if _, err := create(args.Name, args.Type, data); err != nil {
 				return fmt.Errorf("创建失败: %s", err)
 			}
 			if err := store.Save(); err != nil {
 				return fmt.Errorf("保存失败: %s", err)
 			}
-			if created := store.Get(args.Name); created != nil {
+			// 从 router 读回：新实体可能刚在另一个库里建好，
+			// 当前视图的 primary 不一定看得到它。
+			if created := s.entityByID(args.Name); created != nil {
 				s.seedObservations(created.ID, created.Snapshot())
 			}
 			return nil

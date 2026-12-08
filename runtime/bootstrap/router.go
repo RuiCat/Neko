@@ -42,7 +42,7 @@ func buildRouter(global entity.Store, dataDir, storeKind string) (*router.Router
 	cfg := config.Current()
 	// 放置策略：本地实体放进它自己的库；其余进全局库。
 	r.SetCreateIn(func(id, typeName string) string {
-		if isGlobalEntity(cfg, id, typeName) {
+		if isGlobalEntity(cfg, global, id, typeName) {
 			return ""
 		}
 		return id
@@ -60,8 +60,12 @@ func buildRouter(global entity.Store, dataDir, storeKind string) (*router.Router
 	})
 
 	// 把已经在全局库里的本地实体搬进各自的库（旧库迁移路径）。
+	//
+	// 类型要连同 Types 一起看：`@实例 角色:猫猫 [角色基础, 角色定义:猫娘]`
+	// 建出来的实体 Type 是空的，只看 Type 会把它判成全局实体，永远搬不进
+	// 自己的库。
 	for _, ent := range global.ListAll() {
-		if isGlobalEntity(cfg, ent.ID, ent.Type) {
+		if isGlobalEntity(cfg, global, ent.ID, entityTypeOf(ent)) {
 			continue
 		}
 		if err := splitEntity(global, r, dataDir, cfg, ent); err != nil {
@@ -115,31 +119,69 @@ func attachExistingStores(r *router.Router, dataDir string, cfg config.Config, g
 	return nil
 }
 
+// entityTypeOf 取实体用于放置判定的类型：优先 Type，退回 Types 的第一项。
+//
+// 放置策略只需要「一个能解析出模板链的类型名」，组合列表里任意一项都够
+// （角色定义:猫娘 的链里有 角色基础）。Type 为空是 @实例 的正常形态。
+func entityTypeOf(ent *entity.Entity) string {
+	if ent == nil {
+		return ""
+	}
+	if strings.TrimSpace(ent.Type) != "" {
+		return ent.Type
+	}
+	if len(ent.Types) > 0 {
+		return ent.Types[0]
+	}
+	return ""
+}
+
 // isGlobalEntity reports whether an entity belongs in the global library.
 //
 // 判据是「有没有角色模板」，而不是「id 叫什么」：全局库装的是被所有角色共享的
 // 东西（世界、场景、房屋、物品），角色才有自己独立的库。这样加一个新容器类型
 // 不需要改这里。
-func isGlobalEntity(cfg config.Config, id, typeName string) bool {
+func isGlobalEntity(cfg config.Config, store entity.Store, id, typeName string) bool {
 	for _, name := range cfg.GlobalEntities {
 		if id == name || typeName == name {
 			return true
 		}
 	}
-	return !composesRoleKernel(cfg, typeName)
+	return !composesRoleKernel(cfg, store, typeName)
 }
 
 // composesRoleKernel reports whether a template chain includes 角色基础 —— 也就是
 // 这个类型是不是一个角色。角色才能有独立的库。
-func composesRoleKernel(cfg config.Config, typeName string) bool {
+// composesRoleKernel reports whether a type's chain includes the role kernel.
+//
+// 判据是**模板链**，不是类型名的字面形式。
+//
+// 旧实现只认 `角色基础` 和 `角色基础:xxx` 前缀，而内容层的角色类型叫
+// `角色定义:猫娘` —— 前缀完全对不上，于是它被当成全局实体，直接建进
+// world.db（没有自己独立的库）。实测用 entity_create 建 `角色:梦梦`
+// 就落到了全局库，生理数据全被钳在下限（血糖 20、能量 0）。
+//
+// 注释原本就写着「组合类型（角色定义:猫娘）也算角色」，只是实现没跟上。
+func composesRoleKernel(cfg config.Config, store entity.Store, typeName string) bool {
 	if typeName == "" {
 		return false
 	}
 	if typeName == cfg.RoleKernelTemplate {
 		return true
 	}
-	// 组合类型（角色定义:猫娘）的名字里带角色内核的，也算角色。
-	return strings.HasPrefix(typeName, cfg.RoleKernelTemplate+":")
+	if strings.HasPrefix(typeName, cfg.RoleKernelTemplate+":") {
+		return true
+	}
+	if store == nil {
+		return false
+	}
+	// 模板链里出现角色内核就说明这是个角色（角色定义:猫娘 → [角色基础, 猫娘]）。
+	for _, ancestor := range store.ResolveOrder(typeName) {
+		if ancestor == cfg.RoleKernelTemplate {
+			return true
+		}
+	}
+	return false
 }
 
 // splitEntity moves one entity out of the global store into its own database.
