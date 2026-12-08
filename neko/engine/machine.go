@@ -36,6 +36,11 @@ type Machine interface {
 	// Judging (candidate validation outside of a tick)
 	Judge(candidate Candidate) (Verdict, error)
 
+	// ValidateWrite applies the template's declared type and range to a write
+	// that does not come from a rule (tools, control plane). Rules already go
+	// through clampValue; direct writes would otherwise bypass every constraint.
+	ValidateWrite(target *entity.Entity, path string, value any) (any, error)
+
 	// Wiring
 	SetFuncCaller(caller FuncCaller)
 	// SetDecisionLog points decision persistence at path within fs. A nil fs
