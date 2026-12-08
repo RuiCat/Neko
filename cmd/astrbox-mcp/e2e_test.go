@@ -338,21 +338,24 @@ func TestHTTPRefusesNonLoopbackWithoutToken(t *testing.T) {
 // hasCharacterEntity reports whether the inventory holds at least one entity
 // that is not part of the fallback house. Rooms and the house itself are
 // infrastructure bootstrap always creates, so they must not count as data.
+// hasCharacterEntity 报告数据层里有没有**角色**。
+//
+// 判据必须是「类型链含角色内核」，而不是「不是房子也不是房间」——
+// 后者会把场景里的物件（客厅:小鱼干、厨房:水壶）当成角色。
+// bootstrap 现在会给房间配初始物件，这个误判会让测试在不该跑的时候
+// 继续往下走，然后在「测试猫 不存在」上失败（实测）。
 func hasCharacterEntity(inventory map[string]any) bool {
-	infrastructure := map[string]bool{"房子": true}
 	for _, raw := range anySlice(inventory["entities"]) {
-		item, _ := raw.(map[string]any)
-		id, _ := item["id"].(string)
-		if id == "" || infrastructure[id] {
+		item, ok := raw.(map[string]any)
+		if !ok {
 			continue
 		}
-		if _, isRoom := item["type"].(string); isRoom {
-			// 房间以 场景 类型存在；靠 区域/点位 无法区分，用名字白名单兜住。
-			if isFallbackRoom(id) {
-				continue
+		for _, typeName := range anySlice(item["types"]) {
+			name, _ := typeName.(string)
+			if name == "角色基础" || strings.HasPrefix(name, "角色定义:") {
+				return true
 			}
 		}
-		return true
 	}
 	return false
 }

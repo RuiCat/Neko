@@ -256,6 +256,9 @@ func (m *StateMachine) Tick(scope string) TickResult {
 	m.reconcileSceneOccupancy()
 	m.reconcileSceneItems()
 	m.reconcileCarriedItems()
+	// 补给：吃空的物件补回满值。放在规则之前，这样本 tick 的自主判断
+	// 看到的就是「家里有吃的」。
+	m.reconcileRestock()
 	evalCount := 0
 	transitionCount := 0
 
