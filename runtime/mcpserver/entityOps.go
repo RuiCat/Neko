@@ -85,11 +85,22 @@ func (s *Server) writeEntityPathsIn(store entity.Store, entityID string, values 
 				log.Printf("astrbox: 硬状态写入告警: %s", check.Reason)
 			}
 			from, _ := ent.Get(path)
-			if err := ent.Set(path, values[path]); err != nil {
+			value := values[path]
+			// 模板声明了类型/范围就照它来。规则写入早就走 clampValue 了，
+			// 但工具写入是直写 —— 模型往 身体.体力 写「很多」、写 -50、
+			// 写 99999 都会被照单全收，而体力是整条生理链的输入。
+			if s.machine != nil {
+				validated, err := s.machine.ValidateWrite(ent, path, value)
+				if err != nil {
+					return fmt.Errorf("%w: %s: %s", ErrPathInvalid, path, err)
+				}
+				value = validated
+			}
+			if err := ent.Set(path, value); err != nil {
 				return fmt.Errorf("%w: %s: %s", ErrPathInvalid, path, err)
 			}
 			changes = append(changes, observation.Change{
-				Path: path, From: from, To: values[path],
+				Path: path, From: from, To: value,
 			})
 		}
 		if err := store.Save(); err != nil {
