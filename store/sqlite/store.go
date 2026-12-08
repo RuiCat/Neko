@@ -210,6 +210,15 @@ func (s *Store) saveLocked() error {
 		if err != nil {
 			return err
 		}
+		// 域目录一次读全，交给 insertFields 查表。
+		//
+		// 这原本是个 N+1：`insertFields` 对**每一个字段**调一次
+		// `ensureDomain`（一次 SELECT），而一个角色有一千多个叶子字段 ——
+		// 一次 tick 就是上千次查询。实测单次 tick 22 秒，几乎全花在这里。
+		domains, err := loadDomainCatalog(tx)
+		if err != nil {
+			return err
+		}
 		for _, table := range tables {
 			if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
 				return err
@@ -229,7 +238,7 @@ func (s *Store) saveLocked() error {
 			); err != nil {
 				return err
 			}
-			if err := insertFields(tx, id, "", ent.Snapshot()); err != nil {
+			if err := insertFields(tx, id, "", ent.Snapshot(), domains); err != nil {
 				return err
 			}
 			for key, value := range ent.Keys {
@@ -248,7 +257,7 @@ func (s *Store) saveLocked() error {
 // insertFields writes one entity's leaf values. Nested maps are flattened to
 // dotted paths so a single field can be read or written without rewriting the
 // whole document.
-func insertFields(tx *sql.Tx, entityID, prefix string, data map[string]any) error {
+func insertFields(tx *sql.Tx, entityID, prefix string, data map[string]any, domains map[string]string) error {
 	paths := make([]string, 0, len(data))
 	for key := range data {
 		paths = append(paths, key)
@@ -264,7 +273,7 @@ func insertFields(tx *sql.Tx, entityID, prefix string, data map[string]any) erro
 		}
 		value := data[key]
 		if child, ok := value.(map[string]any); ok && !isLeafMap(child) {
-			if err := insertFields(tx, entityID, path, child); err != nil {
+			if err := insertFields(tx, entityID, path, child, domains); err != nil {
 				return err
 			}
 			continue
@@ -276,9 +285,16 @@ func insertFields(tx *sql.Tx, entityID, prefix string, data map[string]any) erro
 		// 按顶层域路由到自己的子表：表名来自域目录，不在代码里写死。
 		// 目录里没有的域说明这张表还没登记过（模板没声明它），就地登记并建表——
 		// 仍然是「由数据推导」，不是代码常量。
-		table, err := ensureDomain(tx, domainOf(path))
-		if err != nil {
-			return err
+		domain := domainOf(path)
+		table, known := domains[domain]
+		if !known {
+			// 只有真没登记过的域才走建表（每个域最多一次，不是每个字段一次）。
+			var err error
+			table, err = ensureDomain(tx, domain)
+			if err != nil {
+				return err
+			}
+			domains[domain] = table
 		}
 		if _, err := tx.Exec(
 			`INSERT INTO `+table+`(entity_id, path, value) VALUES(?, ?, ?)

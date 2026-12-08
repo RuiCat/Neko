@@ -188,3 +188,28 @@
 
 修法：`resolveOrderAll` 汇总每条类型链（去重）。`clampValue` 与
 `ValidateWrite` 都用它。
+
+## tick 单次约 21 秒（待查，不是自主行为引入的）
+
+`state_machine_tick` 一次要 21 秒，而同一次连接上的简单读只要 6 毫秒。
+
+已排除的：
+
+    跳过 journal            仍 21 秒
+    view.Save 只存 primary  仍 22 秒
+    移除自主规则            仍 21 秒
+    物品数量 3 与 99        无差别
+
+分段计时（临时加在 runTickLocked 里）显示瓶颈全在 `machine.Tick`：
+
+    sync=27µs  tick=21.2s  obs=25ms  save=0.42s
+
+而那次 tick 只有 230 次规则求值、33 个转换——换算下来 92ms/规则，
+明显不正常。
+
+下一步该做的：用 `go test -cpuprofile` 跑一个 tick 场景取火焰图，
+看是条件求值、`clampValue` 的缓存未命中，还是跨实体读取。
+
+在此之前的一个数据点：`ensureDomain` 原本是 N+1（每个字段一次 SELECT，
+一个角色一千多个叶子字段就是上千次查询），已改成一次读全量域目录；
+但改完 tick 仍是 21 秒，所以它不是主因。

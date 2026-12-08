@@ -23,7 +23,27 @@ func IsRoleEntity(store Store, roleKernel, id string) bool {
 	if ent == nil {
 		return false
 	}
-	return IsRoleType(roleKernel, []string{ent.Type}, ent.Types)
+	if IsRoleType(roleKernel, []string{ent.Type}, ent.Types) {
+		return true
+	}
+	// 没直接命中时沿父链找。
+	//
+	// `@实例 角色:梦梦 [角色定义:猫娘]` 的 Types 只有 角色定义:猫娘，
+	// 而 角色基础 在它的父链上（`@实体 角色定义:猫娘 [角色基础, 猫娘, ...]`）。
+	// 只看 Types 数组会漏判——实测梦梦被判成「不是角色」，于是
+	// 携带.物品 的同步整个跳过她，症状是她抱着苹果却说「家里没吃的」。
+	//
+	// 猫猫的 Types 恰好写成了 [角色基础, 角色定义:猫娘]，所以没暴露；
+	// 同一个项目里两种建法共存时才会显形。
+	for _, typeName := range append([]string{ent.Type}, ent.Types...) {
+		if strings.TrimSpace(typeName) == "" {
+			continue
+		}
+		if IsRoleType(roleKernel, store.ResolveOrder(typeName)) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsRoleType reports whether any of the given type names is a role type.

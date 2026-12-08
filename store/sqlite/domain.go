@@ -161,3 +161,24 @@ func fieldTableNames(db *DB) ([]string, error) { return fieldTableNamesQuery(db.
 // domain tables stay in one namespace, which is why every enumeration filters it
 // out explicitly.
 const fieldTableName = "field_domain"
+
+// loadDomainCatalog 读一次全量域目录（域 → 表名）。
+//
+// 供 saveLocked 复用：原来每个字段都查一次 field_domain（N+1），
+// 一个角色一千多个叶子字段就是上千次查询，单次 tick 22 秒基本都花在那儿。
+func loadDomainCatalog(tx *sql.Tx) (map[string]string, error) {
+	rows, err := tx.Query(`SELECT domain, table_name FROM field_domain`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	catalog := map[string]string{}
+	for rows.Next() {
+		var domain, table string
+		if err := rows.Scan(&domain, &table); err != nil {
+			return nil, err
+		}
+		catalog[domain] = table
+	}
+	return catalog, rows.Err()
+}

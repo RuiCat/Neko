@@ -50,11 +50,17 @@ func TestSceneItemsReconciledFromItemScene(t *testing.T) {
 	}
 }
 
-// TestCarriedItemLeavesSceneList 固定一条语义：被拿在手里的东西不算
-// 「房间里的东西」。
+// TestCarriedItemLeavesSceneList 固定一条语义：被拿在手里的东西
+// **仍然算房间里的东西**，但不可捡。
 //
-// 否则捡起来之后房间列表还列着它，看起来像还在地上——而拾取的
-// 前置条件又要求 持有人 为空，两处语义会打架。
+// 曾经把它从房间列表里排除，理由是「看起来像还在地上」。后果是：
+// 一个人抱着食物，其他人就完全看不到那些食物（跨库看不到别人的携带列表），
+// 实测另一个角色在同一个房间饿到 0 且永远「无解」。
+//
+// 拆成两个概念才对：
+//
+//	房间有什么（物理）  ← 本字段
+//	我能捡什么（可用）  ← 持有人 为空
 func TestCarriedItemLeavesSceneList(t *testing.T) {
 	store := entity.NewStore(t.TempDir())
 	if err := store.Load(); err != nil {
@@ -77,11 +83,12 @@ func TestCarriedItemLeavesSceneList(t *testing.T) {
 		t.Fatalf("在地上时应列在房间里，实际 %v", got)
 	}
 
-	// 被拿起：房间里就不该再列它。
+	// 被拿起：仍然列在房间里（物理上还在这个房间），
+	// 「能不能捡」由持有人是否为空单独判断。
 	_ = item.Set("持有人", "猫猫")
 	machine.reconcileSceneItems()
-	if got, _ := scene.Get("物品"); len(got.([]any)) != 0 {
-		t.Fatalf("被拿在手里时不该列在房间里，实际 %v", got)
+	if got, _ := scene.Get("物品"); len(got.([]any)) != 1 {
+		t.Fatalf("被拿在手里时仍应列在房间里（物理事实），实际 %v", got)
 	}
 
 	// 放下：回到房间列表。
