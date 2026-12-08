@@ -420,6 +420,7 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 			return fail("%s", accessErr)
 		}
 		if err := s.deleteEntityIn(s.resolveStore(ctx), entityID); err != nil {
+			// 「不存在」才列可用清单；「删不掉」已经有明确原因，列清单只会更乱。
 			if errors.Is(err, ErrEntityMissing) {
 				return fail("实体 '%s' 不存在。可用: %s", entityID, jsonString(s.entityIDs(ctx)))
 			}
