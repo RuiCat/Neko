@@ -50,6 +50,10 @@ type Config struct {
 	// ItemHolderPath is the item field holding who carries it ("" = on the floor).
 	// A carried item is not part of any room's item list: it follows the holder.
 	ItemHolderPath string `json:"item_holder_path"`
+	// CarriedItemsField is the role field listing the item ids it carries.
+	// Every tick reconciles it from each item's ItemHolderPath, so a role can
+	// answer "what am I holding" without scanning every item (空 = 关闭同步).
+	CarriedItemsField string `json:"carried_items_field"`
 	// ClassificationField holds an entity's multi-inheritance labels.
 	ClassificationField string `json:"classification_field"`
 	// EffectMap maps a free-text effect word to a dotted field path. It is data, not source: empty by default, effects then
@@ -160,6 +164,7 @@ func Default() Config {
 		SceneItemsField:      "物品",
 		ItemScenePath:        "所属场景",
 		ItemHolderPath:       "持有人",
+		CarriedItemsField:    "携带.物品",
 		ClassificationField:  "分类",
 		EffectMap:            map[string]string{},
 		AssignMap:            map[string]string{},

@@ -295,7 +295,24 @@ func (v *view) ComposeDefaults(typeNames []string, body map[string]any) map[stri
 // --- 生命周期 ---
 
 // Save flushes the primary store; the global store is saved by Router.SaveAll.
-func (v *view) Save() error { return v.primary.Save() }
+// Save 保存两个库。
+//
+// 只存 primary 是个会丢数据的 bug：视图的 Get 会落到全局库，写也是直接
+// 写全局库里的实体对象（内存），但保存只走 primary —— 于是
+// **对全局实体（苹果/场景/世界）的改动全部在重启后丢失**。
+//
+// 表现极具迷惑性：`entity_state_set` 返回 ok、立刻读回是新值、数据库里
+// 却是旧值。实测给苹果写 `食物.饱腹=20`，重启后变回 0，
+// 而「吃苹果不顶饿」的真正原因就是这个。
+func (v *view) Save() error {
+	if err := v.primary.Save(); err != nil {
+		return err
+	}
+	if v.secondary != nil {
+		return v.secondary.Save()
+	}
+	return nil
+}
 
 // FileSystem is the primary store's file scope.
 func (v *view) FileSystem() vfs.FS { return v.primary.FileSystem() }
