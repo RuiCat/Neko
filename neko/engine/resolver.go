@@ -77,6 +77,15 @@ func (m *StateMachine) newEntityResolver(ent *entity.Entity) ValueResolver {
 		}
 		if strings.HasPrefix(path, "{e}") {
 			fieldPath := strings.TrimPrefix(strings.TrimPrefix(path, "{e}"), ".")
+			// 自引用：{e}.ID 返回实体 id。
+			//
+			// 脚本需要它才能判断「名单里的这一项是不是我自己」——比如读场景的
+			// 在场列表、从里面剔除自己。没有这个入口时 `{e}.ID` 会被当成普通
+			// 字段，解析失败后**退化成字面量字符串** `"${e}.ID"` 写进数据，
+			// 症状是数据里冒出一串看不懂的占位符。
+			if fieldPath == "ID" {
+				return ent.ID, nil
+			}
 			value, err := ent.Get(fieldPath)
 			if err == nil {
 				return value, nil

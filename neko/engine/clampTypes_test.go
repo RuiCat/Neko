@@ -65,3 +65,28 @@ func TestClampFallsBackToTypeWhenTypesEmpty(t *testing.T) {
 		t.Fatalf("应被夹在 10，实际 %v", got)
 	}
 }
+
+// TestSelfIDResolves 固定自引用字段：{e}.ID 必须返回实体 id。
+//
+// 没有它时脚本没法从名单里剔除自己（读场景 在场 列表时是必需的）。
+// 失败方式很隐蔽：解析失败后 `{e}.ID` 会被当成字面量写进数据。
+func TestSelfIDResolves(t *testing.T) {
+	store := entity.NewStore(t.TempDir())
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	store.AddTemplate("测试内核", map[string]any{"值": ""})
+	ent, err := store.Create("角色:猫猫", "测试内核", map[string]any{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := New(store)
+	resolver := machine.newEntityResolver(ent)
+	got, err := resolver("{e}.ID")
+	if err != nil {
+		t.Fatalf("{e}.ID 应能解析，实际报错: %v", err)
+	}
+	if got != "角色:猫猫" {
+		t.Fatalf("{e}.ID 应返回实体 id，实际 %v（若退化成字面量说明没走自引用分支）", got)
+	}
+}

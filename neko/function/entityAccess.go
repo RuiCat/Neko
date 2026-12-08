@@ -73,6 +73,14 @@ func readEntityField(target *entity.Entity, field string) any {
 	if target == nil || field == "" {
 		return nil
 	}
+	// 自引用：ID 返回实体 id，而不是去数据里找名为 ID 的字段。
+	//
+	// 与 engine/resolver.go 的同名分支保持一致——两处都要有，否则
+	// 「规则里能用、函数里不能用」会变成一个很难查的差异。
+	// 用途：读场景的 在场 列表时剔除自己。
+	if field == "ID" {
+		return target.ID
+	}
 	value, err := target.Get(field)
 	if err != nil {
 		return nil
