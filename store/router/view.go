@@ -133,14 +133,26 @@ func (v *view) EntityMatches(sel entity.Selector, ent *entity.Entity) bool {
 
 // --- 写：只动自己的 ---
 
-// Create requires the caller to name the store. 视图层面不猜「新建的实体该放哪」，
-// 由装配方显式指定（世界库还是某个实体库）。
+// Create 走 router 的放置策略，而不是直接落到 primary。
+//
+// 直接写 primary 的后果：一个绑定在「角色:猫猫」视图上的凭据新建
+// 「角色:梦梦」，会把她建进**猫猫的库**（或全局库），永远不会产生
+// 梦梦自己的库。实测新建的角色因此没有独立数据库，所有数据挤在全局库。
+//
+// 放置策略（Router.pick → isGlobalEntity）才是「新实体该放哪」的唯一答案：
+// 它按类型链判断是不是角色，是就给它开一个新库并复制模板。
 func (v *view) Create(id, typeName string, data map[string]any, keys map[string]string) (*entity.Entity, error) {
+	if v.router != nil {
+		return v.router.Create(id, typeName, data, keys)
+	}
 	return v.primary.Create(id, typeName, data, keys)
 }
 
 // CreateWithTypes is Create with a bracket type list.
 func (v *view) CreateWithTypes(id string, types []string, data map[string]any, keys map[string]string) (*entity.Entity, error) {
+	if v.router != nil {
+		return v.router.CreateWithTypes(id, types, data, keys)
+	}
 	return v.primary.CreateWithTypes(id, types, data, keys)
 }
 
