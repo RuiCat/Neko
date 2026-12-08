@@ -113,7 +113,7 @@ func (r *Registry) BootstrapFromSources() (ReplayResult, error) {
 // ReplayAll re-applies every registered script from its source file.
 func (r *Registry) ReplayAll() ReplayResult {
 	out := ReplayResult{Replayed: []string{}, Skipped: []string{}, Failed: []string{}, Details: map[string][]string{}}
-	for _, key := range r.List() {
+	for _, key := range r.replayOrder() {
 		owner, name := splitKey(key)
 		if validateName(name) != "" {
 			out.Failed = append(out.Failed, key)
@@ -277,4 +277,32 @@ func (r *Registry) HasUnregisteredSources() bool {
 	registered := len(r.entries)
 	r.mu.Unlock()
 	return len(r.sources) > registered
+}
+
+// replayOrder 按依赖顺序排出重放清单：模板 → 组合 → 函数 → 规则。
+//
+// 不排序时按注册表顺序（目录遍历顺序）走，就会出现
+// 「组合模板 'X' 的父模板 'Y' 不存在」——Y 还没重放。实测新加一个内核
+// （模型 + 函数 + 规则三件套）后，metabolismAttach 排在 autonomyModel
+// 之前，每次启动都失败，规则一条不生效，而日志只说「重放失败」。
+//
+// BootstrapFromSources 一直用 bootstrapPass 排序，但 ReplayAll 没有——
+// 于是「首次引导成功、之后每次启动都失败」这种最迷惑的形态。
+//
+// 同段内保持注册表原序：同段脚本互不依赖，稳定排序让日志可比。
+func (r *Registry) replayOrder() []string {
+	keys := r.List()
+	pass := make(map[string]int, len(keys))
+	for _, key := range keys {
+		owner, name := splitKey(key)
+		raw, err := r.readSource(owner, name)
+		if err != nil {
+			// 读不到就按最后一段排，反正它会走 Skipped 分支。
+			pass[key] = 3
+			continue
+		}
+		pass[key] = bootstrapPass(raw)
+	}
+	sort.SliceStable(keys, func(i, j int) bool { return pass[keys[i]] < pass[keys[j]] })
+	return keys
 }
