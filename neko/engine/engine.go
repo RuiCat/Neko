@@ -477,12 +477,14 @@ func (m *StateMachine) runRule(ent *entity.Entity, rule Rule, resolver ValueReso
 		if operation == nil {
 			continue
 		}
+		// 去重用**完整值**做键，然后才限幅：先限幅会让两个不同的大列表
+		// 得到同样的预览，被误判成同一个操作而跳过。
 		key := operationKey(ent.ID, operation)
 		if applied[key] {
 			continue
 		}
 		applied[key] = true
-		operations = append(operations, operation)
+		operations = append(operations, capOperationValue(operation))
 	}
 	if matched.State != nil {
 		groups := make([]string, 0, len(matched.State))
@@ -496,7 +498,7 @@ func (m *StateMachine) runRule(ent *entity.Entity, rule Rule, resolver ValueReso
 			if err := ent.Set(path, value); err != nil {
 				continue
 			}
-			operation := map[string]any{"op": "set", "path": path, "value": value}
+			operation := capOperationValue(map[string]any{"op": "set", "path": path, "value": value})
 			key := operationKey(ent.ID, operation)
 			if applied[key] {
 				continue
@@ -625,8 +627,11 @@ func (m *StateMachine) attachWriteListeners() []func() {
 				EntityID: changed.ID,
 				RuleID:   m.currentRule,
 				Path:     path,
-				From:     deepCopyAny(oldValue),
-				To:       deepCopyAny(newValue),
+				// 限幅：完整值可能是 190 KB 的嵌套列表（食物列表），
+				// 三处消费方（state 日志 / 观察总线 / 工具响应）都只要
+				// 「动了什么」，不要完整内容。见 writeValue.go。
+				From: capWriteValue(deepCopyAny(oldValue)),
+				To:   capWriteValue(deepCopyAny(newValue)),
 			})
 		}))
 	}

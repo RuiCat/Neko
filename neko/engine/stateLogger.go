@@ -33,10 +33,15 @@ func (l *StateLogger) Log(result TickResult, scope string, snapshots map[string]
 	if len(result.Transitions) == 0 && len(result.Conflicts) == 0 {
 		return nil
 	}
+	// 写精简记录而不是完整 TickResult：这个文件没人解析，是给人 grep 的。
+	// 一次 tick 的完整结果实测 16 KB–948 KB，一天就能写几十 MB，
+	// 而里面的具体值（食物列表、浮点全精度）对「谁动了哪个字段」毫无帮助。
+	// 见 leanRecord.go。
+	record := result.Lean(scope)
 	payload := map[string]any{
-		"tick_id": result.TickID, "status": result.Status, "scope": scope,
-		"transitions": result.Transitions, "conflicts": result.Conflicts,
-		"hint": result.ReplyHint,
+		"tick_id": record.TickID, "status": record.Status, "scope": record.Scope,
+		"transitions": record.Transitions, "conflicts": record.Conflicts,
+		"hint": record.Hint, "write_count": record.WriteCount,
 	}
 	if len(snapshots) > 0 {
 		payload["snapshots"] = snapshots

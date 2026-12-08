@@ -48,8 +48,66 @@ type dumpSearchArgs struct {
 	Context int    `json:"context,omitempty" jsonschema:"每条匹配附带的上下文字节数；默认 80"`
 }
 
-// addDumpTools registers dump_read / dump_search.
+// dumpListArgs 是 dump_list 的参数。
+type dumpListArgs struct {
+	Limit int `json:"limit,omitempty" jsonschema:"最多列出多少份；默认 20，上限 50"`
+}
+
+// addDumpTools registers dump_read / dump_search / dump_list.
 func (s *Server) addDumpTools(server *mcp.Server) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "dump_list",
+		Description: "列出最近的 dump 文件（新的在前）。" +
+			"丢了「刚才那个大响应的路径」时用它找回来；只保留最近 50 份。",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args dumpListArgs) (*mcp.CallToolResult, any, error) {
+		if strings.TrimSpace(s.dataDir) == "" {
+			return fail("数据目录未知，无法定位 dump")
+		}
+		dir := filepath.Join(s.dataDir, DUMP_DIR)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return jsonResult(map[string]any{"count": 0, "files": []any{},
+					"提示": "还没有产生过 dump（只有超过 64 KiB 的响应才会落盘）"})
+			}
+			return fail("列不出 dump: %s", err)
+		}
+		type item struct {
+			File    string    `json:"file"`
+			Bytes   int64     `json:"bytes"`
+			ModTime time.Time `json:"modified"`
+		}
+		items := make([]item, 0, len(entries))
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			items = append(items, item{
+				File: DUMP_DIR + "/" + entry.Name(), Bytes: info.Size(), ModTime: info.ModTime(),
+			})
+		}
+		// 新的在前：调用方最常找的是刚生成的那份。
+		sort.Slice(items, func(i, j int) bool { return items[i].ModTime.After(items[j].ModTime) })
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 20
+		}
+		if limit > MAX_DUMP_FILES {
+			limit = MAX_DUMP_FILES
+		}
+		if len(items) > limit {
+			items = items[:limit]
+		}
+		return jsonResult(map[string]any{
+			"count": len(items), "files": items,
+			"hint": "把 file 传给 dump_search（先搜）或 dump_read（分块读）",
+		})
+	})
+
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "dump_read",
 		Description: fmt.Sprintf("分块读取一个 dump 文件（单次上限 %d 字节）。"+
@@ -62,7 +120,7 @@ func (s *Server) addDumpTools(server *mcp.Server) {
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return fail("读不到 dump: %s", err)
+			return fail("%s", dumpReadError(args.File, err))
 		}
 		offset := args.Offset
 		if offset < 0 {
@@ -113,7 +171,7 @@ func (s *Server) addDumpTools(server *mcp.Server) {
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return fail("读不到 dump: %s", err)
+			return fail("%s", dumpReadError(args.File, err))
 		}
 		limit := args.Limit
 		if limit <= 0 {
@@ -297,4 +355,17 @@ func alignRuneEnd(raw []byte, index int) int {
 		index++
 	}
 	return index
+}
+
+// dumpReadError 把「读不到 dump」翻译成可操作的说明。
+//
+// 原始错误里有容器内绝对路径（/work/data/dumps/xxx），对调用方毫无用处；
+// 更关键的是它没说**为什么没了**——dump 只保留最近 50 份，被清理掉是最
+// 常见的原因，而补救办法很简单：重新调一次原来那个工具。
+func dumpReadError(ref string, err error) string {
+	if os.IsNotExist(err) {
+		return fmt.Sprintf("dump 文件 %q 不存在。它可能已被清理（只保留最近 %d 份）；"+
+			"重新调用原来那个工具即可生成新的", ref, MAX_DUMP_FILES)
+	}
+	return fmt.Sprintf("读不到 dump %q: %v", ref, err)
 }
