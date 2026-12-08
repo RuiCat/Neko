@@ -18,6 +18,24 @@ type System struct {
 	funcs  FuncRegistry
 	bus    *Bus
 	bridge *Bridge
+	// onFuncError 报告函数注册失败。nil 时不报（测试与最小装配）。
+	//
+	// 注册失败是**必须可见**的：函数体解析不了时函数根本不存在，但脚本
+	// 照样"应用成功"，直到某条规则调用它才报「函数未定义」——错误出现在
+	// 离原因很远的地方。
+	onFuncError func(name string, err error)
+}
+
+// SetFuncErrorHandler wires the reporter for function registration failures.
+func (s *System) SetFuncErrorHandler(handler func(name string, err error)) {
+	s.onFuncError = handler
+}
+
+// recordFuncError forwards a registration failure to the reporter.
+func (s *System) recordFuncError(name string, err error) {
+	if s.onFuncError != nil {
+		s.onFuncError(name, err)
+	}
 }
 
 // NewSystem wires the bus and bridge around a function registry.
@@ -34,7 +52,14 @@ func (s *System) RegisterFuncs(defs []neko.FuncDef) {
 		return
 	}
 	for _, def := range defs {
-		_ = s.funcs.Register(def)
+		// 注册失败必须说出来。
+		//
+		// 原来 `_ =` 把错误吞了：函数体解析失败时函数根本不存在，但脚本
+		// 照样"应用成功"，直到某条规则调用它才报「函数未定义」——错误
+		// 出现在离原因很远的地方。实测一个多行的字典字面量就踩了这个坑。
+		if err := s.funcs.Register(def); err != nil {
+			s.recordFuncError(def.Name, err)
+		}
 	}
 }
 

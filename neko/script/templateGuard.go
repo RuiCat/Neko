@@ -36,9 +36,20 @@ func (r *Registry) validateCompiledTemplates(compiled *compiler.Result, skipType
 	for typeName, incoming := range compiled.Templates {
 		incomingParents := compiled.TemplateParents[typeName]
 		existingParents := parents[typeName]
+		// 父列表的变更规则：**允许追加，拒绝删除或重排**。
+		//
+		// 追加一个父模板是安全的：已有实例只是多了一批字段，启动时的模板对齐
+		// 会把它们补上（缺字段的规则静默失效是另一回事，那边有专门的机制）。
+		// 删除父模板则会**丢字段**——实例上那些值还在，但模板不再声明，
+		// 之后任何读它的规则都拿不到值，而且没人会注意到。
+		//
+		// 原来是一律拒绝（`!SameParents` 就报错），结果连「给角色基础加一个
+		// 关系内核」都做不到，只能绕过守卫。真正该挡的是丢字段。
 		if len(incomingParents) > 0 && len(existingParents) > 0 &&
-			!entity.SameParents(incomingParents, existingParents) {
-			errs = append(errs, templateApplyError("模板 '%s' 的父列表与已注册声明不一致: 新 [%s]，已注册 [%s]",
+			!entity.SameParents(incomingParents, existingParents) &&
+			!isParentExtension(incomingParents, existingParents) {
+			errs = append(errs, templateApplyError(
+				"模板 '%s' 的父列表只能追加，不能删除或重排: 新 [%s]，已注册 [%s]",
 				typeName, strings.Join(incomingParents, ", "), strings.Join(existingParents, ", ")))
 			continue
 		}
@@ -153,4 +164,23 @@ func templateApplyError(format string, args ...any) ApplyError {
 		Message:  fmt.Sprintf(format, args...),
 		Hint:     "组合要求严格单所有者：字段不得重复、子模板不得覆盖父模板、父模板必须存在且无环",
 	}
+}
+
+// isParentExtension 报告 incoming 是否只是在 existing 的基础上**追加**。
+//
+// 判据：existing 的每一项都能在 incoming 里按**相同顺序**找到（子序列）。
+// 这样 [A,B] → [A,B,C] 通过，[A,B] → [A,C,B] 和 [A,B] → [A] 都不通过：
+// 前者改了组合顺序（字段覆盖顺序会变），后者丢了父模板。
+func isParentExtension(incoming, existing []string) bool {
+	index := 0
+	for _, wanted := range existing {
+		for index < len(incoming) && incoming[index] != wanted {
+			index++
+		}
+		if index >= len(incoming) {
+			return false
+		}
+		index++
+	}
+	return true
 }

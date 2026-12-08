@@ -203,18 +203,29 @@ func New(options Options) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("加载脚本注册表失败: %v", err)
 	}
+	// 函数注册失败要进日志：语言解析失败时函数根本不存在，而脚本照样
+	// "应用成功"，直到规则调用它才报「函数未定义」——离原因太远。
+	eventSystem.SetFuncErrorHandler(func(name string, err error) {
+		log.Printf("astrbox: 函数 '%s' 注册失败: %v", name, err)
+	})
 	reg.SetFunctionSink(eventSystem)
 
 	diagStore := diagnostics.New(diagnostics.DEFAULT_CAPACITY)
 	reg.SetDiagnostics(diagStore)
 
 	replay := reg.ReplayAll()
-	if len(reg.List()) == 0 {
+	// 引导条件：注册表为空，**或者** 磁盘上有未注册的源文件。
+	//
+	// 只看「注册表为空」会漏掉最常见的情况：内核加了一对新脚本
+	// （模型 + 函数 + 规则），注册表里已有的那些照旧重放，新文件永远
+	// 进不来——诊断里报着 orphan，但没人处理。实测新增关系内核的三个
+	// 文件时只有 relationModel 生效，规则一条都没加载。
+	if len(reg.List()) == 0 || reg.HasUnregisteredSources() {
 		seeded, err := reg.BootstrapFromSources()
 		if err != nil {
 			log.Printf("astrbox: 从 scripts/ 引导失败: %v", err)
 		} else if len(seeded.Replayed) > 0 || len(seeded.Failed) > 0 {
-			log.Printf("astrbox: 注册表为空，已从 scripts/ 引导 %d 个脚本 (failed=%d)",
+			log.Printf("astrbox: 已从 scripts/ 引导 %d 个脚本 (failed=%d)",
 				len(seeded.Replayed), len(seeded.Failed))
 		}
 	}

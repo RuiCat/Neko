@@ -8,6 +8,8 @@ package registry
 import (
 	"sort"
 	"strings"
+
+	"github.com/RuiCat/Neko/vfs"
 )
 
 // indexSources maps script names to their source path (scripts may be nested).
@@ -20,6 +22,16 @@ func (r *Registry) indexSources() {
 		r.sources = sources
 		r.sourcesMu.Unlock()
 		return
+	}
+	// 实体脚本也要索引：它们不在 scriptsDir 下，而在
+	// entities/<转义 id>/scripts/（独立文件系统）。
+	//
+	// 只扫 scriptsDir 的后果：scripts.json 这个**派生索引**丢一次，实体脚本
+	// 就再也回不来了 —— 源文件明明在磁盘上，注册表里却没有条目，重放
+	// 只走注册表，于是那些规则永远不加载。实测删掉 scripts.json 后
+	// 猫猫的行为规则全丢。
+	if r.entityScriptsFS != nil && r.entityScriptsRoot != "" {
+		r.indexEntitySources(sources)
 	}
 	queue := []string{r.scriptsDir}
 	for len(queue) > 0 {
@@ -190,4 +202,79 @@ func (r *Registry) ReplayChanged(owner string) ReplayResult {
 		}
 	}
 	return out
+}
+
+// indexEntitySources 把 entities/<转义 id>/scripts/*.neko 收进索引。
+//
+// 目录名是转义后的实体 id（角色:猫猫 → 角色_x003a_猫猫），无法逆推，
+// 所以归属要按**注册表里已有的 owner** 反查：Entry.Owner 存的是原始 id。
+// 反查不到时用目录名（转义形态）——至少能让脚本被找到，归属交给重放时的
+// 注册表条目决定。
+func (r *Registry) indexEntitySources(sources map[string]string) {
+	entries, err := r.entityScriptsFS.List(r.entityScriptsRoot)
+	if err != nil {
+		return
+	}
+	// 转义目录名 → 原始 owner id。
+	//
+	// 两个来源都要看：
+	//   ① 注册表里已有条目的 Owner（正常情况）
+	//   ② 库里的实体 id（注册表丢了之后的恢复路径）
+	//
+	// 只看 ① 时，索引一丢就再也还原不出原始 id —— 目录名是转义形态
+	// （角色_x003a_猫猫），拿它当 owner 会让规则归属错位，执行期过滤不中，
+	// 规则静默失效。
+	ownerByDir := map[string]string{}
+	r.mu.Lock()
+	for _, entry := range r.entries {
+		if entry.Owner != "" {
+			ownerByDir[vfs.SafeName(entry.Owner)] = entry.Owner
+		}
+	}
+	r.mu.Unlock()
+	if r.store != nil {
+		for _, ent := range r.store.ListAll() {
+			ownerByDir[vfs.SafeName(ent.ID)] = ent.ID
+		}
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		owner := ownerByDir[entry.Name]
+		if owner == "" {
+			owner = entry.Name
+		}
+		scriptsDir := joinScope(r.entityScriptsRoot, entry.Name, "scripts")
+		files, err := r.entityScriptsFS.List(scriptsDir)
+		if err != nil {
+			continue
+		}
+		for _, file := range files {
+			if file.IsDir() || !strings.HasSuffix(file.Name, ".neko") {
+				continue
+			}
+			name := strings.TrimSuffix(file.Name, ".neko")
+			key := qualifyKey(owner, name)
+			if _, exists := sources[key]; !exists {
+				sources[key] = joinScope(scriptsDir, file.Name)
+			}
+		}
+	}
+}
+
+// HasUnregisteredSources 报告磁盘上是否存在注册表里没有的源文件。
+//
+// 用来决定启动时要不要引导：注册表非空、但内核新加了几对文件，
+// 那些文件既不会被重放（重放只走注册表）也不会被引导（引导原本只在
+// 注册表为空时触发），于是永远加载不了。
+func (r *Registry) HasUnregisteredSources() bool {
+	r.indexSources()
+	r.sourcesMu.RLock()
+	defer r.sourcesMu.RUnlock()
+	r.mu.Lock()
+	registered := len(r.entries)
+	r.mu.Unlock()
+	return len(r.sources) > registered
 }
