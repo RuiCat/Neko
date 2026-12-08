@@ -39,6 +39,17 @@ type Config struct {
 	// Every tick reconciles it from each actor's CurrentScenePath, so a move is a
 	// scene change other agents can see (空 = 关闭同步).
 	SceneOccupancyField string `json:"scene_occupancy_field"`
+	// SceneItemsField is the scene field holding the ids of the items in it.
+	// Every tick reconciles it from each item's ItemScenePath, so an item being
+	// dropped in a room is something the room's occupants can see (空 = 关闭同步).
+	SceneItemsField string `json:"scene_items_field"`
+	// ItemScenePath is the item field holding the id of the scene it sits in.
+	// An item with an empty value is nowhere: nobody can pick it up, because
+	// pickup requires the item to be in the actor's current scene.
+	ItemScenePath string `json:"item_scene_path"`
+	// ItemHolderPath is the item field holding who carries it ("" = on the floor).
+	// A carried item is not part of any room's item list: it follows the holder.
+	ItemHolderPath string `json:"item_holder_path"`
 	// ClassificationField holds an entity's multi-inheritance labels.
 	ClassificationField string `json:"classification_field"`
 	// EffectMap maps a free-text effect word to a dotted field path. It is data, not source: empty by default, effects then
@@ -146,6 +157,9 @@ func Default() Config {
 		SceneEventField:      "事件",
 		SceneEventLimit:      50,
 		SceneOccupancyField:  "在场",
+		SceneItemsField:      "物品",
+		ItemScenePath:        "所属场景",
+		ItemHolderPath:       "持有人",
 		ClassificationField:  "分类",
 		EffectMap:            map[string]string{},
 		AssignMap:            map[string]string{},

@@ -254,6 +254,7 @@ func (m *StateMachine) Tick(scope string) TickResult {
 	// 规则开跑前先校准一次在场：规则里读到的「这个场景里还有谁」是当前位置，
 	// 而不是上一个 tick 的旧名单。
 	m.reconcileSceneOccupancy()
+	m.reconcileSceneItems()
 	evalCount := 0
 	transitionCount := 0
 
@@ -302,6 +303,9 @@ func (m *StateMachine) Tick(scope string) TickResult {
 	// 场景在场同步：本 tick 规则/函数写完位置后统一校准，写入会被 tick 监听器
 	// 记录进 Writes，事件黑板据此把「谁进了哪个场景」当作场景变化推送。
 	m.reconcileSceneOccupancy()
+	// 物品同步：规则可能刚把物品放下/拿走（改 所属场景），本 tick 末尾统一校准，
+	// 房间的物品列表才会跟着变。
+	m.reconcileSceneItems()
 
 	result.RulesEvaluated = evalCount
 	switch {
