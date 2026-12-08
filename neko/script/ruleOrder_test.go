@@ -1,7 +1,9 @@
-// ruleOrder_test.go 固定关系规则的段位顺序。
+// ruleOrder_test.go 守「关系规则的段位顺序」。
 //
-// 这类错误是最难查的：规则注册了、tick 正常跑、日志干净，只是条件永远
-// 不成立——因为更早的规则已经把触发它读的字段清空了。
+// 这些契约现在统一登记在 orderContracts.go（ORDER_CONTRACTS），
+// 由 CheckOrderContracts 在实际加载的规则上验证。这个文件保留
+// 一个直接查文件的断言，因为它在「脚本被改坏、规则加载失败」时
+// 仍然能给出「源文件里的优先级写反了」这种更直接的定位。
 package registry
 
 import (
