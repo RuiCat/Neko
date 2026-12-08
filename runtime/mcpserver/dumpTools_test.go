@@ -3,11 +3,14 @@
 package mcpserver
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/RuiCat/Neko/neko/entity"
 	"unicode/utf8"
 )
 
@@ -145,4 +148,50 @@ func TestPruneDumpsKeepsBounded(t *testing.T) {
 	if files == 0 {
 		t.Fatal("不该清空——最近的 dump 要留着给调用方读")
 	}
+}
+
+// TestDeleteDistinguishesMissingFromUnremovable 固定一条自相矛盾的错误信息：
+// 删全局实体时曾报「不存在」，而同一句话里列出的可用实体里又有它。
+//
+// 真实原因不同：视图能**读**全局库，但 Delete 只作用于自己的库。
+func TestDeleteDistinguishesMissingFromUnremovable(t *testing.T) {
+	server, _ := newSharedServer(t)
+	store := server.store
+
+	// 建一个全局实体（走 router 时会落全局库；这里直接用 store 模拟）。
+	if _, err := store.Create("小鱼干", "食物", map[string]any{"名称": "小鱼干"}, nil); err != nil {
+		t.Fatalf("建实体失败: %v", err)
+	}
+
+	// 用「只删自己库」的语义模拟角色视图：包一层只转发的 store。
+	view := &primaryOnlyStore{Store: store, removable: map[string]bool{}}
+	err := server.deleteEntityIn(view, "小鱼干")
+	if err == nil {
+		t.Fatal("删不掉时应报错")
+	}
+	if !errors.Is(err, ErrEntityUnremovable) {
+		t.Fatalf("应报 ErrEntityUnremovable（看得见但删不掉），实际: %v", err)
+	}
+	if errors.Is(err, ErrEntityMissing) {
+		t.Fatal("不该报「不存在」——它明明还在")
+	}
+
+	// 真的不存在时仍是 ErrEntityMissing。
+	err2 := server.deleteEntityIn(view, "根本没有")
+	if !errors.Is(err2, ErrEntityMissing) {
+		t.Fatalf("不存在的实体应报 ErrEntityMissing，实际: %v", err2)
+	}
+}
+
+// primaryOnlyStore 模拟角色视图：Delete 只作用于自己库里的实体。
+type primaryOnlyStore struct {
+	entity.Store
+	removable map[string]bool
+}
+
+func (s *primaryOnlyStore) Delete(id string) bool {
+	if !s.removable[id] {
+		return false
+	}
+	return s.Store.Delete(id)
 }

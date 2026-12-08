@@ -17,6 +17,14 @@ import (
 // ErrEntityMissing marks a write or delete against an unknown entity.
 var ErrEntityMissing = errors.New("实体不存在")
 
+// ErrEntityUnremovable 表示实体**看得见但删不掉**：它在别的库里。
+//
+// 绑定角色的视图是「自己的库 ⊕ 全局库」，读能读到全局实体，
+// 但 Delete 只作用于自己的库（全局库里的世界/场景不该被某个角色删掉）。
+// 不区分这两种情况的话，错误信息会说「不存在」，而同一句话里列出的
+// 可用实体里又有它——自相矛盾，排查时极其误导。
+var ErrEntityUnremovable = errors.New("实体不在本视图可删的范围内")
+
 // ErrPathInvalid marks a rejected dotted path write.
 var ErrPathInvalid = errors.New("路径无效")
 
@@ -107,6 +115,12 @@ func (s *Server) DeleteEntity(entityID string) error {
 func (s *Server) deleteEntityIn(store entity.Store, entityID string) error {
 	return s.WithStateWrite(func() error {
 		if !store.Delete(entityID) {
+			// 删不掉时区分「根本没有」和「在别的库」：
+			// 后者要告诉调用方真正的原因，而不是谎报不存在。
+			if store.Get(entityID) != nil {
+				return fmt.Errorf("%w: '%s'（它属于全局库；角色视图只能删自己库里的实体，"+
+					"要删全局实体请用管理凭据或直接改数据层）", ErrEntityUnremovable, entityID)
+			}
 			return fmt.Errorf("%w: '%s'", ErrEntityMissing, entityID)
 		}
 		if s.observations != nil {
