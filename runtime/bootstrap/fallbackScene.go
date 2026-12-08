@@ -37,6 +37,11 @@ func ensureFallbackHouse(store entity.Store) {
 	}
 	rooms := createFallbackRooms(store, houseID, cfg.FallbackRooms)
 	createdHouse := createFallbackHouse(store, houseID, rooms)
+	// 物件单独补给：不能挂在 createFallbackRooms 里——那条路径在房间
+	// **已存在**时会 continue（保留运行期状态），于是已经存在的房子
+	// 永远得不到新配置的物件。实测第一次上线时四间房都建过，
+	// 结果一个物件都没生成。
+	seedRoomItems(store, cfg.FallbackRooms)
 	roomID := defaultRoomID(cfg)
 	moved := repointDanglingScenes(store, roomID, cfg.ScenePath())
 	// 运行期新建的实体（entity_create / @实例 apply）也要落到默认房间，
@@ -95,6 +100,88 @@ func createFallbackRooms(store entity.Store, houseID string, rooms []config.Fall
 	}
 	seedRoomLinks(store, rooms)
 	return ids
+}
+
+// seedRoomItems 给每个房间放上它配置的初始物件。
+//
+// **幂等且不覆盖**：同名物件已经存在就整个跳过。物件是带运行期状态的
+// （数量被吃掉多少、饮品剩余多少），用配置覆盖会把这些抹回初始值——
+// 每次重启角色就又有满屋子的苹果，看起来像「食物吃不完」。
+//
+// 用房间自己的 物品 列表判断「有没有」，而不是查全局 id：同名物件在不同
+// 房间是合法的（两间屋子各有一个苹果），而 id 必须全局唯一，所以实际
+// 落地时 id 会带房间前缀，不能靠 id 判断。
+func seedRoomItems(store entity.Store, rooms []config.FallbackRoom) {
+	for _, room := range rooms {
+		name := strings.TrimSpace(room.Name)
+		if name == "" || len(room.Items) == 0 {
+			continue
+		}
+		scene := store.Get(name)
+		if scene == nil {
+			continue
+		}
+		existing := map[string]bool{}
+		if raw, ok := scene.GetOrNone("物品").([]any); ok {
+			for _, item := range raw {
+				if id, ok := item.(string); ok {
+					// 房间列表里存的是实体 id（带房间前缀），还原成短名比对。
+					existing[trimRoomPrefix(id, name)] = true
+				}
+			}
+		}
+		for _, item := range room.Items {
+			itemName := strings.TrimSpace(item.Name)
+			if itemName == "" || existing[itemName] {
+				continue
+			}
+			if !store.HasTemplate(strings.TrimSpace(item.Type)) {
+				log.Printf("astrbox: 房间 %q 的物件 %q 类型 %q 没有模板，跳过", name, itemName, item.Type)
+				continue
+			}
+			fields := map[string]any{}
+			for key, value := range item.Fields {
+				fields[key] = value
+			}
+			// 名称与所在房间由这里统一写，配置里不用重复。
+			fields["名称"] = itemName
+			fields["所属场景"] = name
+			fields["持有人"] = ""
+			id := roomItemID(name, itemName)
+			if existing := store.Get(id); existing != nil {
+				// 已存在：只补「耗尽」的那几种，不动其余状态。
+				//
+				// 这是「日常补给」在引擎侧的落点。规则层造不出实体
+				// （多主体规则只能改在场的东西），所以补货放在这里，
+				// 由脚本记的「该补货了」触发、每次启动时执行。
+				//
+				// 只补数量与剩余量，不重置 趣味/今日次数 这类
+				// 「已经用过的痕迹」——那会让世界看起来像刚开局。
+				restockItem(existing, fields)
+				continue
+			}
+			if _, err := store.Create(id, item.Type, fields, nil); err != nil {
+				log.Printf("astrbox: 创建物件 %q（房间 %q）失败: %v", itemName, name, err)
+			}
+		}
+	}
+}
+
+// roomItemID 造物件的实体 id：房间前缀 + 短名。
+//
+// 为什么需要前缀：实体 id 全局唯一，而「两间屋子各有一个苹果」是正常需求。
+// 前缀让它们变成不同的实体，短名仍然是同房间内的交互句柄。
+func roomItemID(room, name string) string {
+	return room + ":" + name
+}
+
+// trimRoomPrefix 把 "厨房:苹果" 还原成 "苹果"；没有前缀时原样返回。
+func trimRoomPrefix(id, room string) string {
+	prefix := room + ":"
+	if strings.HasPrefix(id, prefix) {
+		return strings.TrimPrefix(id, prefix)
+	}
+	return id
 }
 
 // seedRoomLinks writes each room's 连接 list, making the graph symmetric. A room
@@ -244,3 +331,50 @@ func FallbackHouseID() string { return strings.TrimSpace(config.Current().Fallba
 
 // EnsureFallbackHouse is ensureFallbackHouse for callers outside bootstrap.
 func EnsureFallbackHouse(store entity.Store) { ensureFallbackHouse(store) }
+
+// fallbackItemAliases 记住「短名 → 实体 id」的映射，供运行期按名字查物件。
+//
+// 交互规则用 `$2.名称 = $1.交互.目标` 匹配，也就是按**名称**而不是 id，
+// 所以同名物件出现在两个房间时两条规则会同时命中——需要靠
+// `$2.所属场景 = $1.位置.场景` 把范围收窄到同一间屋子（已有条件）。
+// 这里只是留一个可查的表，方便工具与测试定位物件。
+func fallbackItemID(store entity.Store, room, name string) string {
+	id := roomItemID(room, name)
+	if store.Get(id) != nil {
+		return id
+	}
+	return name
+}
+
+// restockItem 把耗尽的可消耗物件补回配置值。
+//
+// 只处理两类：
+//
+//	· 食物：数量 <= 0 时补回
+//	· 饮品：剩余 <= 0 时补回，并把 可饮 重新置 true
+//
+// 刻意不碰：玩具的「今日次数」、物件的「描述/品质」——那些是状态，
+// 不是消耗量。每次启动都重置它们等于世界每天回到开局。
+func restockItem(ent *entity.Entity, wanted map[string]any) {
+	if ent == nil || wanted == nil {
+		return
+	}
+	// 食物：看数量。
+	if want, ok := wanted["数量"]; ok {
+		if current, ok := ent.GetOrNone("数量").(float64); ok && current <= 0 {
+			_ = ent.Set("数量", want)
+			log.Printf("astrbox: 补给 %q（数量 → %v）", ent.ID, want)
+			return
+		}
+	}
+	// 饮品：看剩余。
+	if drink, ok := wanted["饮品"].(map[string]any); ok {
+		if want, ok := drink["剩余"]; ok {
+			if current, ok := ent.GetOrNone("饮品.剩余").(float64); ok && current <= 0 {
+				_ = ent.Set("饮品.剩余", want)
+				_ = ent.Set("饮品.可饮", true)
+				log.Printf("astrbox: 补给 %q（剩余 → %v）", ent.ID, want)
+			}
+		}
+	}
+}

@@ -147,6 +147,23 @@ type FallbackRoom struct {
 	Points []string `json:"points"`
 	// Links are the adjacent room ids a 换房间 action may target.
 	Links []string `json:"links,omitempty"`
+	// Items are the objects this room starts with.
+	//
+	// 物件是**内容**（这个世界有什么东西），不是机制，所以放在配置里而不是
+	// 脚本里：改了不用重放脚本，也不会和已有的实体数据打架。
+	Items []FallbackItem `json:"items,omitempty"`
+}
+
+// FallbackItem is one object a room starts with.
+//
+// Name 同时是实体 id 与同房间内的交互句柄（`交互.目标`）—— 素材模板要求
+// 「名称在同一场景内唯一」，用同一个名字当 id 最省心。
+type FallbackItem struct {
+	Name string `json:"name"`
+	// Type is the template to build it from (食物 / 饮品 / 工具 …).
+	Type string `json:"type"`
+	// Fields overrides the template defaults (数量 / 食物.饱腹 …).
+	Fields map[string]any `json:"fields,omitempty"`
 }
 
 // Default returns the vocabulary used by the bundled data and scripts.
@@ -182,10 +199,36 @@ func Default() Config {
 		FallbackRooms: []FallbackRoom{
 			// 星形拓扑：所有房间都从客厅进出。连通是对称补齐的，
 			// 所以只在客厅这一侧写一遍就够。
-			{Name: "客厅", Points: []string{"房间中央", "沙发", "窗边", "门口"}, Links: []string{"卧室", "厨房", "浴室"}},
+			{Name: "客厅", Points: []string{"房间中央", "沙发", "窗边", "门口"}, Links: []string{"卧室", "厨房", "浴室"},
+				Items: []FallbackItem{
+					// 猫娘零食：够吃一阵，吃完等每日补给。
+					{Name: "小鱼干", Type: "食物", Fields: map[string]any{
+						"数量": 6, "食物": map[string]any{"饱腹": 30, "热量": 120, "水分": 20, "口味": "咸鲜", "可食": true},
+					}},
+					// 玩具：消磨无聊用，见 docs/world-items-plan.md §三。
+					{Name: "毛线球", Type: "玩具", Fields: map[string]any{
+						"数量": 1, "描述": "滚起来会散线的毛线球", "玩具": map[string]any{"趣味": 70, "耐用": 100},
+					}},
+				}},
 			{Name: "卧室", Points: []string{"房间中央", "床", "书桌", "窗边"}},
-			{Name: "厨房", Points: []string{"房间中央", "灶台", "桌边", "水池"}},
-			{Name: "浴室", Points: []string{"房间中央", "浴缸", "镜子前"}},
+			{Name: "厨房", Points: []string{"房间中央", "灶台", "桌边", "水池"},
+				Items: []FallbackItem{
+					{Name: "苹果", Type: "食物", Fields: map[string]any{
+						"数量": 8, "食物": map[string]any{"饱腹": 20, "热量": 90, "水分": 100, "口味": "甜", "可食": true},
+					}},
+					// 水：剩余量而不是数量，见规划 §二。
+					{Name: "水壶", Type: "饮品", Fields: map[string]any{
+						"数量": 1, "描述": "厨房里的凉水壶",
+						"饮品": map[string]any{"水分": 500, "可饮": true, "剩余": 3000, "常流": true, "温度": 220},
+					}},
+				}},
+			{Name: "浴室", Points: []string{"房间中央", "浴缸", "镜子前"},
+				Items: []FallbackItem{
+					{Name: "漱口杯", Type: "饮品", Fields: map[string]any{
+						"数量": 1, "描述": "接了水的漱口杯",
+						"饮品": map[string]any{"水分": 200, "可饮": true, "剩余": 400, "温度": 220},
+					}},
+				}},
 		},
 	}
 }
