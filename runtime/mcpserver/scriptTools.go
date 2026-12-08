@@ -17,6 +17,11 @@ type scriptApplyArgs struct {
 	Scope  string `json:"scope,omitempty" jsonschema:"应用到哪一层：self（默认，自己实体）或 global（全局，需要 admin）"`
 }
 
+// scriptListArgs 是 neko_script_list 的参数。
+type scriptListArgs struct {
+	Detail bool `json:"detail,omitempty" jsonschema:"填 true 返回每个脚本的元数据；默认只给名字"`
+}
+
 type scriptNameArgs struct {
 	Name  string `json:"name" jsonschema:"脚本名"`
 	Scope string `json:"scope,omitempty" jsonschema:"哪一层的脚本：self（默认）或 global"`
@@ -51,20 +56,29 @@ func (s *Server) addScriptTools(server *mcp.Server) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "neko_script_list",
-		Description: "列出已注册的脚本名。",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, args struct{}) (*mcp.CallToolResult, any, error) {
-		return jsonResult(map[string]any{
-			"scripts": s.registry.List(),
-			"items":   s.registry.ListScripts(),
-		})
+		Name: "neko_script_list",
+		Description: "列出已注册的脚本名（默认只给名字，够用来挑要看哪个）。" +
+			"要 hash / 规则数 / 路径这些元数据就传 detail=true —— 126 个脚本的元数据有 22 KB，" +
+			"大多数时候用不上。",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args scriptListArgs) (*mcp.CallToolResult, any, error) {
+		names := s.registry.List()
+		payload := map[string]any{"count": len(names), "scripts": names}
+		if args.Detail {
+			payload["items"] = s.registry.ListScripts()
+		} else {
+			payload["提示"] = "要元数据（hash / 规则数 / 路径）就传 detail=true；看内容用 neko_script_read"
+		}
+		return jsonResult(payload)
 	})
 	s.addScriptReloadTool(server)
 }
 
-// MAX_RULES_PAGE 是 rules_list 单页上限。规则带完整条件与动作，一条几 KB，
-// 100 条已经在 30 KB 量级——再大就该用 query 缩小范围而不是翻页。
-const MAX_RULES_PAGE = 100
+// MAX_RULES_PAGE 是 rules_list 单页上限。
+//
+// 实测 216 条规则里取 100 条要 55 KB —— 虽然还在 64 KB 上限内，但一次
+// 拿掉大半上下文不该是「翻一页」的默认代价。50 条约 28 KB，留足余量；
+// 真需要更多就用 query 缩小范围，而不是靠翻页硬拉。
+const MAX_RULES_PAGE = 50
 
 type inventoryArgs struct{}
 
