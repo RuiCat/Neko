@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -74,7 +75,60 @@ func (s *Store) Path() string { return s.db.Path() }
 func (s *Store) Load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.loadLocked()
+	if err := s.loadLocked(); err != nil {
+		return err
+	}
+	// 碎片整理放在加载之后、业务开跑之前。
+	//
+	// Save 是全量重写（DELETE 全部 + INSERT），而 sqlite 的 DELETE 只把页
+	// 放进 freelist、不还给操作系统。一次大字段被清掉之后，那个空洞会
+	// 一直占着文件——实测一个角色库 7.4 MB 里只有 1.1 MB 是真实数据
+	// （freelist 1520/1801 页，84%），源头是曾经涨到 5 MB 的肠道内容列表。
+	//
+	// 放在启动时而不是运行中：VACUUM 要独占数据库并重写整个文件，
+	// 在 tick 里做会卡住几十秒。启动时做一次，代价可以接受。
+	s.vacuumIfFragmentedLocked()
+	return nil
+}
+
+// vacuumIfFragmentedLocked 在空闲页占比过高时整理数据库。
+//
+// 阈值 30%：正常运行时 Save 的「全删再插」也会产生一些空闲页（因为各实体的
+// 字段数在变），30% 以下不值得付一次全文件重写的代价。
+// 库小于 1 MB 也不做——省下的空间不值那个时间。
+func (s *Store) vacuumIfFragmentedLocked() {
+	if s.db == nil || s.db.sql == nil {
+		return
+	}
+	var pageCount, freeCount, pageSize int64
+	if err := s.db.sql.QueryRow(`PRAGMA page_count`).Scan(&pageCount); err != nil {
+		return
+	}
+	if err := s.db.sql.QueryRow(`PRAGMA freelist_count`).Scan(&freeCount); err != nil {
+		return
+	}
+	if err := s.db.sql.QueryRow(`PRAGMA page_size`).Scan(&pageSize); err != nil {
+		return
+	}
+	if pageCount == 0 {
+		return
+	}
+	sizeBytes := pageCount * pageSize
+	freeRatio := float64(freeCount) / float64(pageCount)
+	if sizeBytes < 1<<20 || freeRatio < 0.3 {
+		return
+	}
+	before := sizeBytes
+	if _, err := s.db.sql.Exec(`VACUUM`); err != nil {
+		log.Printf("astrbox: 数据库整理失败（继续运行）: %v", err)
+		return
+	}
+	if err := s.db.sql.QueryRow(`PRAGMA page_count`).Scan(&pageCount); err != nil {
+		return
+	}
+	after := pageCount * pageSize
+	log.Printf("astrbox: 数据库整理 %d KB → %d KB（空闲页 %.0f%%）",
+		before/1024, after/1024, freeRatio*100)
 }
 
 func (s *Store) loadLocked() error {

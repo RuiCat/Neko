@@ -32,6 +32,10 @@ const restockThreshold = 2.0
 // （苹果 8 个、小鱼干 6 条），吃完补满等于「家里又进了货」。
 func (m *StateMachine) reconcileRestock() {
 	cfg := config.Current()
+	// nil 视为开启：老配置文件里没有这个键，行为不能变。
+	if cfg.RestockEnabled != nil && !*cfg.RestockEnabled {
+		return
+	}
 	if len(cfg.FallbackRooms) == 0 {
 		return
 	}

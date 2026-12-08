@@ -54,6 +54,13 @@ type Config struct {
 	// Every tick reconciles it from each item's ItemHolderPath, so a role can
 	// answer "what am I holding" without scanning every item (空 = 关闭同步).
 	CarriedItemsField string `json:"carried_items_field"`
+	// RestockEnabled 控制「吃空的物件自动补满」。
+	//
+	// 默认开启（世界不会枯竭，长跑不需要人管）。关掉它有两个正当用途：
+	//   · 压力测试：验证「家里真的没吃的」时角色怎么活
+	//   · 剧情：一个资源紧张的开局
+	// nil 视为 true，保持老配置的行为不变。
+	RestockEnabled *bool `json:"restock_enabled,omitempty"`
 	// ClassificationField holds an entity's multi-inheritance labels.
 	ClassificationField string `json:"classification_field"`
 	// EffectMap maps a free-text effect word to a dotted field path. It is data, not source: empty by default, effects then
