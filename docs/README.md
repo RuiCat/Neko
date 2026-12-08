@@ -13,6 +13,7 @@
 | 文档 | 讲什么 |
 |---|---|
 | [mcp-tools.md](mcp-tools.md) | MCP 工具参考（参数与语义） |
+| [mcp-response-limits.md](mcp-response-limits.md) | 响应体积约束：四层防护、落盘与检索、dump 生命周期 |
 | [workspace-plan.md](workspace-plan.md) | 实体工作区：`shared/` `self/` 两类根、工具、隔离、`emote_rebuild` 的 vfs 例外 |
 | [ws-library-plan.md](ws-library-plan.md) | `ws` 库：只推送、按分区订阅、订阅授权 |
 | [observation-v2-design.md](observation-v2-design.md) | Observation v2 的设计 |

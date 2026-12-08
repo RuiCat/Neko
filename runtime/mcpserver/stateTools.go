@@ -44,7 +44,10 @@ func (s *Server) addStateMachineTools(server *mcp.Server) {
 		if err != nil {
 			return fail("状态机执行失败: %s", err)
 		}
-		return jsonResult(result)
+		// 返回摘要而不是完整 TickResult：后者一次 tick 实测 948 KB
+		// （writes 里 745 条完整嵌套值占 68%），会把客户端撑爆。
+		// 具体值随时可以 entity_state_get 查，而且是结算后的真值。
+		return jsonResult(summarizeTick(result))
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
