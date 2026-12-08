@@ -108,6 +108,18 @@ func splitTopLevel(expr string, ops ...string) ([]string, error) {
 			i++
 			continue
 		}
+		// 括号里的运算符不算顶层分隔符。
+		//
+		// 少了这个判断会让 `($.a = 1 ∨ $.b = 2)` 被当成顶层拆分，
+		// 拆出来的两半各带一个不配对的括号——而症状是
+		// 「括号不匹配」，整条条件编译失败、规则永不触发。
+		// 实测 `A ∧ (B ∨ C)` 这种写法在 244 条规则里有 2 条命中，
+		// 而它们（器官初始化）等于从来没生效过。
+		if depth > 0 {
+			current = append(current, ch)
+			i++
+			continue
+		}
 		matched := false
 		for _, op := range ops {
 			opRunes := []rune(op)

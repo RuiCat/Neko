@@ -134,3 +134,49 @@ func TestCompileConditionRejectsUnbalancedParens(t *testing.T) {
 		t.Fatal("缺少右操作数应返回错误")
 	}
 }
+
+// TestNestedParenthesesWithOr 固定一个会静默禁用规则的解析缺陷：
+// `A ∧ (B ∨ C)` 曾经编译失败（"括号不匹配"），于是整条规则永不触发。
+//
+// 根因：splitTopLevel 在 depth>0 时仍然把 `∨` 当顶层分隔符，
+// 拆出来的两半各带一个不配对的括号。
+//
+// 这个缺陷在 244 条规则里命中了 2 条（器官初始化），
+// 靠启动时的规则静态检查才浮出来——之前一直以为「器官建不出来是别的原因」。
+func TestNestedParenthesesWithOr(t *testing.T) {
+	cases := []string{
+		`$.a = false ∧ ($.b = "女" ∨ $.b = "双性")`,
+		`($.b = "女" ∨ $.b = "双性") ∧ $.a = 1`,
+		`$.a = 1 ∧ ($.b = 2 ∨ ($.c = 3 ∧ $.d = 4))`,
+		`($.a = 1 ∨ $.b = 2) ∧ ($.c = 3 ∨ $.d = 4)`,
+	}
+	for _, expr := range cases {
+		if _, err := CompileCondition(expr); err != nil {
+			t.Fatalf("%s 应能编译，实际: %v", expr, err)
+		}
+	}
+}
+
+// TestNestedConditionEvaluates 确认解析出来的语义是对的，不只是能编译。
+func TestNestedConditionEvaluates(t *testing.T) {
+	condition, err := CompileCondition(`$.a = 1 ∧ ($.b = 2 ∨ $.b = 3)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]any{"a": float64(1), "b": float64(3)}
+	resolver := func(path string) (any, error) {
+		return values[strings.TrimPrefix(path, "$.")], nil
+	}
+	if !condition(resolver) {
+		t.Fatal("a=1 b=3 应满足 a=1 ∧ (b=2 ∨ b=3)")
+	}
+	values["b"] = float64(9)
+	if condition(resolver) {
+		t.Fatal("a=1 b=9 不该满足")
+	}
+	values["a"] = float64(0)
+	values["b"] = float64(2)
+	if condition(resolver) {
+		t.Fatal("a=0 b=2 不该满足")
+	}
+}
