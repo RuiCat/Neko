@@ -233,10 +233,21 @@ func (s *Server) addFileTools(server *sdk.Server) {
 				"hint":    fmt.Sprintf("下次 offset=%d", end),
 			})
 		}
+		// 没给分块参数但文件偏大时，返回**首块**而不是报错。
+		//
+		// 原来这里直接 fail：40 KB 的文件（完全在 64 KiB 的响应上限内）
+		// 也被拒，调用方要多跑一次才拿到数据。首块带 eof=false 和
+		// next offset，调用方照样能读全，但少一次往返。
+		//
+		// 只在确实读不完时截断：32 KiB 以内的文件照旧整份返回。
 		if len(raw) > MAX_FS_READ_CHUNK {
-			return fail("文件 %s 有 %d 字节，一次读会撑爆上下文；"+
-				"用 max_bytes=%d 分批读（配 offset 往下走）",
-				path, len(raw), MAX_FS_READ_CHUNK)
+			return jsonResult(map[string]any{
+				"path": path, "size": len(raw), "offset": 0,
+				"read": MAX_FS_READ_CHUNK, "eof": false,
+				"content": string(raw[:MAX_FS_READ_CHUNK]),
+				"hint": fmt.Sprintf("文件较大，只返回首块；下次 offset=%d 继续读",
+					MAX_FS_READ_CHUNK),
+			})
 		}
 		return jsonResult(map[string]any{"path": path, "size": len(raw), "content": string(raw)})
 	})
