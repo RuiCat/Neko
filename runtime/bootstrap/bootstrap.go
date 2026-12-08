@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/RuiCat/Neko/config"
@@ -415,11 +416,65 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 		return mcpserver.WriteSpill(r.DataDir, nekomcp.SpillName(), payload)
 	})
 	// 实体工作区：每个实体一块独立目录，文件/记忆/任务/对话都在里面。
+	workspaces := workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR)
 	server.SetRoots(&workspace.Roots{
-		Manager: workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR),
+		Manager: workspaces,
 		// 共享文件夹：全库一份，表情库住在它下面。
 		Shared: vfs.Sub(r.Store.FileSystem(), SHARED_DIR),
 	})
+	// 信箱投影：让角色知道有人跟自己说过话。
+	//
+	// 消息存在 workspace 的对话目录（talk/inbox/*.json）里，而引擎不认识
+	// 那个包（engine ← entity，workspace ← vfs，多一条边就多一个环的风险），
+	// 所以用接口隔开、在这里做适配。
+	if r.Machine != nil {
+		// 说话出口：把「想跟谁说」变成一次真实的发送。
+		// 和信箱投影相反的方向，同样用接口隔开。
+		r.Machine.SetSpeaker(engine.NewSpeaker(func(req engine.SpeechRequest) bool {
+			to := resolveRoleID(r.Store, req.To)
+			if to == "" {
+				return false
+			}
+			if _, err := workspaces.Send(req.From, to, req.Body, "自主"); err != nil {
+				return false
+			}
+			return true
+		}))
+		// 标记已读：角色看过之后把消息标掉，否则未读数永远不降。
+		r.Machine.SetReader(engine.NewReader(func(entityID string) bool {
+			messages, err := workspaces.For(entityID).Talk().Inbox(50)
+			if err != nil {
+				return false
+			}
+			ids := make([]string, 0, len(messages))
+			for _, message := range messages {
+				if !message.Read {
+					ids = append(ids, message.ID)
+				}
+			}
+			if len(ids) == 0 {
+				return true
+			}
+			_, err = workspaces.For(entityID).Talk().MarkRead(ids)
+			return err == nil
+		}))
+		r.Machine.SetMailboxSource(engine.NewMailboxSource(func(entityID string) []engine.InboxEntry {
+			messages, err := workspaces.For(entityID).Talk().Inbox(10)
+			if err != nil {
+				return nil
+			}
+			out := make([]engine.InboxEntry, 0, len(messages))
+			for _, message := range messages {
+				if message.Read {
+					continue
+				}
+				out = append(out, engine.InboxEntry{
+					From: message.From, Body: message.Body, Topic: message.Topic,
+				})
+			}
+			return out
+		}))
+	}
 	// 表情库在共享文件夹下的子目录；配置里能改名（多套表情库时用）。
 	server.SetEmoteSubdir(r.EmoteSubdir)
 	server.SetEmotesEnabled(r.EmotesEnabled)
@@ -476,4 +531,28 @@ func loadRules(path string) ([]engine.Rule, error) {
 		return nil, err
 	}
 	return engine.ParseRules(raw)
+}
+
+// resolveRoleID 把「名字」解析成实体 id。
+//
+// 脚本拿到的是 基础.名字（"梦梦"），而发送需要实体 id（"角色:梦梦"）。
+// 重名时返回空——宁可不发，也不能把话送到错的人那里。
+func resolveRoleID(store entity.Store, name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if store.Get(name) != nil {
+		return name
+	}
+	found := ""
+	for _, ent := range store.ListAll() {
+		if candidate, _ := ent.GetOrNone("基础.名字").(string); strings.TrimSpace(candidate) == name {
+			if found != "" && found != ent.ID {
+				return "" // 重名，不猜
+			}
+			found = ent.ID
+		}
+	}
+	return found
 }

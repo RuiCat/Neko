@@ -69,6 +69,12 @@ type StateMachine struct {
 	// whenever templates or rules change (registry apply/remove).
 	boundsMu sync.RWMutex
 	bounds   map[string]fieldBounds
+	// mailbox 是未读消息的来源（见 mailbox.go）。nil 表示不同步。
+	mailbox MailboxSource
+	// speaker 是「想说话」的出口（见 speech.go）。nil 表示只记意图不真发。
+	speaker Speaker
+	// reader 是「标记已读」的出口（见 mailboxRead.go）。nil 表示不同步。
+	reader Reader
 }
 
 // New creates a state machine bound to a store.
@@ -259,6 +265,8 @@ func (m *StateMachine) Tick(scope string) TickResult {
 	// 补给：吃空的物件补回满值。放在规则之前，这样本 tick 的自主判断
 	// 看到的就是「家里有吃的」。
 	m.reconcileRestock()
+	// 信箱：把未读消息投影到角色身上，否则角色不知道有人跟自己说过话。
+	m.reconcileMailbox()
 	evalCount := 0
 	transitionCount := 0
 
@@ -311,6 +319,12 @@ func (m *StateMachine) Tick(scope string) TickResult {
 	// 统一校准，房间的物品列表和角色的携带列表才会跟着变。
 	m.reconcileSceneItems()
 	m.reconcileCarriedItems()
+
+	// 已读：规则记了「看过了」，这里真的标记掉，否则投影会一直贴回来。
+	m.flushMailboxRead()
+	// 把本 tick 攒下的「想说话」发出去。放在规则之后：意图是规则写的，
+	// 发之前还要过一遍 auSpoken（它会清内容、进冷却）。
+	m.flushSpeech()
 
 	result.RulesEvaluated = evalCount
 	switch {

@@ -36,6 +36,18 @@ type Machine interface {
 	// Judging (candidate validation outside of a tick)
 	Judge(candidate Candidate) (Verdict, error)
 
+	// SetSpeaker wires the channel that actually delivers a role's speech.
+	// nil keeps the intent in the data without sending (see speech.go).
+	SetSpeaker(speaker Speaker)
+
+	// SetReader wires the channel that marks messages read. nil keeps the
+	// intent in the data without marking (see mailboxRead.go).
+	SetReader(reader Reader)
+
+	// SetMailboxSource wires the source of unread messages the tick projects
+	// onto each role (see mailbox.go). nil disables the projection.
+	SetMailboxSource(source MailboxSource)
+
 	// ValidateWrite applies the template's declared type and range to a write
 	// that does not come from a rule (tools, control plane). Rules already go
 	// through clampValue; direct writes would otherwise bypass every constraint.
