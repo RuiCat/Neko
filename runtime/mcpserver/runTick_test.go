@@ -285,3 +285,24 @@ func TestTryRunTickBusyWhileGateHeld(t *testing.T) {
 		t.Fatalf("TryRunTick returned zero result after acquiring the gate: %+v", result)
 	}
 }
+
+// TestRunTickRejectsOversizedAdvance 固定一个曾经静默失败的路径：
+// 单次推进超过 24 小时时，时钟不动、代谢不结算、大部分规则因
+// `流逝分钟 = 0` 而失效，但 tick 仍然返回 status=ok。
+//
+// 调用方看到「成功」会以为真的推进了，实际一分钟都没走 —— 这类假成功
+// 比报错难查得多。
+func TestRunTickRejectsOversizedAdvance(t *testing.T) {
+	f := newTickFixture(t)
+	_, err := f.server.RunTick("*", TickOptions{AdvanceMinutes: MAX_CLOCK_ADVANCE_MINUTES + 1})
+	if err == nil {
+		t.Fatal("超限推进应当报错，而不是静默返回成功")
+	}
+	if !strings.Contains(err.Error(), "24 小时") {
+		t.Fatalf("错误信息应说明上限: %v", err)
+	}
+	// 合法上限必须照常工作。
+	if _, err := f.server.RunTick("*", TickOptions{AdvanceMinutes: MAX_CLOCK_ADVANCE_MINUTES}); err != nil {
+		t.Fatalf("恰好等于上限时不该报错: %v", err)
+	}
+}

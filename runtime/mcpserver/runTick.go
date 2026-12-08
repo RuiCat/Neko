@@ -68,6 +68,17 @@ func (s *Server) runTickLocked(scope string, options TickOptions) (engine.TickRe
 	}
 	advanced := 0
 	if options.AdvanceMinutes > 0 {
+		// 超限必须报错，不能静默继续。
+		//
+		// 以前超限时 AdvanceWorldClock 返回错误、wrote=false，这里就把 advanced
+		// 留成 0 接着跑：时钟不动、syncTickMinutes(0) 让所有 `流逝分钟 > 0` 的
+		// 守卫失效、代谢与物品结算全部冻结，最后还返回 status=ok。
+		// 调用方看到「成功」以为自己推进了 2000 分钟，实际一分钟都没走。
+		if options.AdvanceMinutes > MAX_CLOCK_ADVANCE_MINUTES {
+			return engine.TickResult{}, fmt.Errorf(
+				"单次最多推进 %d 分钟（24 小时）；要跨更多时间请分批调用 tick",
+				MAX_CLOCK_ADVANCE_MINUTES)
+		}
 		// In-world clock: only the tick path advances it, before rules evaluate.
 		if _, wrote := s.AdvanceWorldClock(options.AdvanceMinutes); wrote {
 			advanced = options.AdvanceMinutes

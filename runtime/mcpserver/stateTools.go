@@ -33,9 +33,16 @@ func (s *Server) addStateMachineTools(server *mcp.Server) {
 			"传 advance_minutes 会先推进世界时钟再结算，代谢（饱食/饥饿/疲劳）按推进的分钟数变化；" +
 			"不传则时钟不动、代谢也不动。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args tickArgs) (*mcp.CallToolResult, any, error) {
+		// 参数校验先做，错误信息才对得上原因。
+		// 全塞进「状态机执行后保存失败」里会让人以为写盘出了问题，
+		// 而实际只是 advance_minutes 超了上限。
+		if args.AdvanceMinutes > MAX_CLOCK_ADVANCE_MINUTES {
+			return fail("advance_minutes 最多 %d（24 小时）；要跨更多时间请分批调用 tick",
+				MAX_CLOCK_ADVANCE_MINUTES)
+		}
 		result, err := s.RunTick(args.Scope, TickOptions{AdvanceMinutes: args.AdvanceMinutes})
 		if err != nil {
-			return fail("状态机执行后保存失败: %s", err)
+			return fail("状态机执行失败: %s", err)
 		}
 		return jsonResult(result)
 	})
