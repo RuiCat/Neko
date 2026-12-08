@@ -32,13 +32,19 @@ func (m *StateMachine) reconcileSceneItems() {
 		if sceneID == "" {
 			continue
 		}
-		// 被拿在手里的不算「房间里的东西」：它跟着人走，
-		// 列在原来的房间会让人以为还在地上（放下才是放回房间）。
-		if holderPath != "" {
-			if holder, ok := candidate.GetOrNone(holderPath).(string); ok && strings.TrimSpace(holder) != "" {
-				continue
-			}
-		}
+		// 被拿在手里的**仍然列在房间里**。
+		//
+		// 这是物理事实：猫猫抱着苹果坐在客厅，那些苹果确实还在客厅。
+		// 曾经把它排除掉，理由是「捡起来之后房间还列着它，看起来像还在地上」——
+		// 但那混淆了两个不同的问题：
+		//
+		//   房间有什么（物理）  ← 本字段回答这个
+		//   我能捡什么（可用）  ← 由 持有人 为空 单独判断
+		//
+		// 排除的后果很严重：一个人把食物抱在手里，对其他人来说那些食物
+		// **根本不存在**（角色看不到别人的 携带.物品，跨库隔离）。
+		// 实测猫猫抱着 99 个苹果，梦梦在同一个房间饿到 0 且永远「无解」。
+		_ = holderPath
 		items[sceneID] = append(items[sceneID], candidate.ID)
 	}
 	for sceneID := range items {
