@@ -76,15 +76,30 @@ func validateTypeOnly(schema *entity.FieldSchema, value any) string {
 
 // fieldSchema 取某路径的声明（按继承顺序，子模板覆盖父模板）。
 func (m *StateMachine) fieldSchema(target *entity.Entity, path string) *entity.FieldSchema {
-	typeName := clampTypeName(target)
-	if typeName == "" {
+	if target == nil {
 		return nil
 	}
+	// 每个类型都要走一遍，不只是第一个。
+	//
+	// 组合实体（`@实例 X [角色基础, 角色定义:猫娘]`）里 角色基础 的父链
+	// 覆盖了全部内核，走第一个够用；但 `CreateWithTypes([A, B])` 这种
+	// **兄弟类型**（互不为父）只看 A 的链会漏掉 B 声明的约束 ——
+	// 实测两个内核都有「阶段」时，B 那条声明完全不生效。
 	var found *entity.FieldSchema
-	for _, ancestor := range m.store.ResolveOrder(typeName) {
+	for _, ancestor := range m.resolveOrderAll(target) {
 		m.store.WithTemplate(ancestor, func(template map[string]any) {
 			annotations, ok := template["__annotations__"].(map[string]any)
 			if !ok {
+				return
+			}
+			// 只在这个模板**自己声明的域**里找。
+			//
+			// 否则同名叶子会串台：`事件内核` 有个 `阶段[int,min:0,max:99]`，
+			// 而 `行动内核.阶段` 是字符串 —— 后缀匹配会把整数字段那条声明
+			// 套到字符串字段上，于是 `行动.阶段 = ""` 被报「需要整数」。
+			// 实测这个误判在改行动状态时立刻炸出来。
+			domain := strings.SplitN(path, ".", 2)[0]
+			if !templateDeclaresDomain(template, domain) {
 				return
 			}
 			schema := schemaFromAnnotations(annotations, path)
@@ -144,4 +159,48 @@ func isWholeNumber(value any) bool {
 		return false
 	}
 	return number == float64(int64(number))
+}
+
+// templateDeclaresDomain 报告模板是否声明了某个顶层域（"行动" / "事件" …）。
+//
+// 声明域 = 模板里有这个键，或注解里有这个域下的路径。
+func templateDeclaresDomain(template map[string]any, domain string) bool {
+	if domain == "" {
+		return false
+	}
+	if _, ok := template[domain]; ok {
+		return true
+	}
+	annotations, ok := template["__annotations__"].(map[string]any)
+	if !ok {
+		return false
+	}
+	prefix := domain + "."
+	for key := range annotations {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveOrderAll 汇总实体的每条类型链（去重，保持顺序）。
+func (m *StateMachine) resolveOrderAll(target *entity.Entity) []string {
+	types := make([]string, 0, len(target.Types)+1)
+	if strings.TrimSpace(target.Type) != "" {
+		types = append(types, target.Type)
+	}
+	types = append(types, target.Types...)
+	seen := make(map[string]bool, len(types))
+	order := make([]string, 0, len(types))
+	for _, typeName := range types {
+		for _, ancestor := range m.store.ResolveOrder(typeName) {
+			if seen[ancestor] {
+				continue
+			}
+			seen[ancestor] = true
+			order = append(order, ancestor)
+		}
+	}
+	return order
 }

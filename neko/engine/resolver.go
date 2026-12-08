@@ -194,7 +194,11 @@ func (m *StateMachine) clampValue(target *entity.Entity, path string, value any)
 	// WithTemplate avoids GetTemplate's full deep copy; clampValue runs on every
 	// numeric write, so copying whole templates (hundreds of annotation entries)
 	// here dominated tick cost.
-	for _, ancestor := range m.store.ResolveOrder(typeName) {
+	// 遍历实体的**每条**类型链，不只第一个。
+	//
+	// `CreateWithTypes([A, B])` 这种兄弟类型（互不为父）只看 A 的链会漏掉
+	// B 声明的 min/max —— 同一个实体的两组约束只有一组生效，很反直觉。
+	for _, ancestor := range m.resolveOrderAll(target) {
 		m.store.WithTemplate(ancestor, func(template map[string]any) {
 			annotations, ok := template["__annotations__"].(map[string]any)
 			if !ok {
