@@ -207,7 +207,8 @@ func Default() Config {
 					}},
 					// 玩具：消磨无聊用，见 docs/world-items-plan.md §三。
 					{Name: "毛线球", Type: "玩具", Fields: map[string]any{
-						"数量": 1, "描述": "滚起来会散线的毛线球", "玩具": map[string]any{"趣味": 70, "耐用": 100},
+						"数量": 1, "描述": "滚起来会散线的毛线球", "归属": "猫猫",
+						"玩具": map[string]any{"趣味": 70, "耐用": 100},
 					}},
 				}},
 			{Name: "卧室", Points: []string{"房间中央", "床", "书桌", "窗边"}},
