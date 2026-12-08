@@ -206,16 +206,28 @@ func New(options Options) (*Runtime, error) {
 	}
 	// 函数注册失败要进日志：语言解析失败时函数根本不存在，而脚本照样
 	// "应用成功"，直到规则调用它才报「函数未定义」——离原因太远。
+	// 诊断存储要在函数注册之前建好：注册失败既打日志也进诊断。
+	//
+	// 只打日志的话，「函数不存在」这件事只在启动那一瞬间可见；
+	// 而它的后果（引用它的规则永不触发）要几天后才显形。进诊断之后
+	// diagnostics_query 随时能查，而且规则静态检查的结论能对上。
+	diagStore := diagnostics.New(diagnostics.DEFAULT_CAPACITY)
 	eventSystem.SetFuncErrorHandler(func(name string, err error) {
 		log.Printf("astrbox: 函数 '%s' 注册失败: %v", name, err)
+		diagStore.Add(diagnostics.Record{
+			Code:     "script.func.register",
+			Severity: diagnostics.SEVERITY_ERROR,
+			Source:   "rule-lint",
+			Script:   name,
+			Message:  "函数 '" + name + "' 注册失败: " + err.Error(),
+			Hint:     "函数体解析失败——检查语法（函数体的 if 条件要用 ==，规则体才允许单个 =）",
+		})
 	})
+	reg.SetDiagnostics(diagStore)
 	reg.SetFunctionSink(eventSystem)
 	// 规则静态检查要知道「这个函数名注册了吗」。apply 时会用它顺手检查，
 	// 启动时 LintAllRules 也用它。
 	reg.SetFuncExistence(funcs)
-
-	diagStore := diagnostics.New(diagnostics.DEFAULT_CAPACITY)
-	reg.SetDiagnostics(diagStore)
 
 	replay := reg.ReplayAll()
 	// 引导条件：注册表为空，**或者** 磁盘上有未注册的源文件。
