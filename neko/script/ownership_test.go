@@ -4,6 +4,7 @@ package registry
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -485,5 +486,119 @@ func TestReplayChangedScopedToOwner(t *testing.T) {
 		if !strings.HasPrefix(key, "角色:猫猫/") {
 			t.Fatalf("范围外脚本被处理了: %s", key)
 		}
+	}
+}
+
+// TestEntityScriptsSurviveRegistryLoss 固定一条静默丢失：
+// scripts.json 是**派生索引**，删掉它之后实体脚本必须能从磁盘重新发现。
+//
+// 只扫 scriptsDir 时它们永远回不来——源文件明明在 entities/<id>/scripts/，
+// 注册表里没条目，重放只走注册表，于是那些规则再也不加载。
+func TestEntityScriptsSurviveRegistryLoss(t *testing.T) {
+	dir := t.TempDir()
+	store := entity.NewStore(dir)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	machine := engine.New(store)
+	reg, err := New(store, machine, osfs.New(filepath.Join(dir, "registry")), "scripts.json", "/scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.SetEntityScriptsScope(osfs.New(dir), "entities")
+	if _, err := store.CreateWithTypes("角色:猫猫", []string{"角色基础"}, map[string]any{"数": 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := reg.Apply(ApplyOptions{
+		Owner: "角色:猫猫", Name: "猫猫规则",
+		Text: `@规则[$] {
+  id: catSurvive
+  $.数 >= 0 {
+    $.数 = 7
+  }
+}`,
+	}); !r.OK {
+		t.Fatalf("apply 失败: %+v", r.Errors)
+	}
+	// 源文件确实落在实体目录下。
+	path, err := reg.safeSourcePath("角色:猫猫", "猫猫规则")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(path, "entities/") {
+		t.Fatalf("实体脚本应落在 entities/ 下，实际 %q", path)
+	}
+
+	// 模拟索引丢失：删掉 scripts.json，建一个全新的 registry。
+	registryFile := filepath.Join(dir, "registry", "scripts.json")
+	if err := os.Remove(registryFile); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("删除注册表失败: %v", err)
+	}
+	replayed, err := New(store, machine, osfs.New(filepath.Join(dir, "registry")), "scripts.json", "/scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed.SetEntityScriptsScope(osfs.New(dir), "entities")
+	result, err := replayed.BootstrapFromSources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, key := range result.Replayed {
+		if strings.Contains(key, "猫猫规则") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("实体脚本没能从磁盘重新发现；replayed=%v failed=%v details=%v",
+			result.Replayed, result.Failed, result.Details)
+	}
+	t.Logf("replayed=%v failed=%v", result.Replayed, result.Failed)
+	// 规则真的生效了。
+	machine.Tick("")
+	if got := fmt.Sprintf("%v", store.Get("角色:猫猫").Data["数"]); got != "7" {
+		t.Fatalf("恢复后规则应生效（数=7），实际 %v", got)
+	}
+}
+
+// TestHasUnregisteredSourcesDetectsNewKernelFiles 固定一条静默缺口：
+// 注册表非空时新加的源文件永远不会被加载（重放只走注册表，引导只在
+// 注册表为空时触发）。
+func TestHasUnregisteredSourcesDetectsNewKernelFiles(t *testing.T) {
+	dir := t.TempDir()
+	store := entity.NewStore(dir)
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	scriptsDir := filepath.Join(dir, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 先放一个源文件并注册。
+	if err := os.WriteFile(filepath.Join(scriptsDir, "a.neko"),
+		[]byte(`@定义 甲 { "x": 1 }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// scriptsDir 传 "/"：源文件系统的根就是 scriptsDir 那个目录，
+	// 索引按 r.scriptsDir 遍历，两者必须对上（真实装配里也是 "/"）。
+	reg, err := New(store, engine.New(store), osfs.New(dir), "scripts.json", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.SetScriptsFS(osfs.New(scriptsDir))
+	if _, err := reg.BootstrapFromSources(); err != nil {
+		t.Fatal(err)
+	}
+	if reg.HasUnregisteredSources() {
+		t.Fatal("刚引导完不该有未注册源")
+	}
+
+	// 再加一个内核文件（模拟「内核补了一对模型 + 规则」）。
+	if err := os.WriteFile(filepath.Join(scriptsDir, "b.neko"),
+		[]byte(`@定义 乙 { "y": 2 }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !reg.HasUnregisteredSources() {
+		t.Fatal("新增源文件后应当报告「有未注册源」，否则它永远加载不了")
 	}
 }
