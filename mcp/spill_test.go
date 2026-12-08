@@ -62,3 +62,46 @@ func TestJSONKeepsSmallResponseIntact(t *testing.T) {
 		t.Fatalf("小响应应原样返回，实际 %q", got)
 	}
 }
+
+// TestTextAndFailRespectLimit 覆盖最后一条无上限的路径。
+//
+// JSON 走 jsonOrSpill 了，但 Text / Fail 是直接拼字符串的——错误信息里带
+// 「可用实体列表」、脚本全文回显都能撑爆客户端。
+func TestTextAndFailRespectLimit(t *testing.T) {
+	var spilled int
+	previous := spillHook
+	SetSpillHook(func(payload []byte) (string, error) {
+		spilled++
+		return "dumps/text.json", nil
+	})
+	t.Cleanup(func() { SetSpillHook(previous) })
+
+	huge := strings.Repeat("猫", MAX_RESULT_BYTES)
+
+	textResult, _, _ := Text(huge)
+	if got := textOf(t, textResult); len(got) > MAX_RESULT_BYTES {
+		t.Fatalf("Text 返回 %d 字节，超过上限", len(got))
+	}
+	if !strings.Contains(textOf(t, textResult), "dumps/text.json") {
+		t.Fatalf("Text 超限应给路径: %q", textOf(t, textResult)[:60])
+	}
+
+	failResult, _, _ := Fail("%s", huge)
+	if got := textOf(t, failResult); len(got) > MAX_RESULT_BYTES {
+		t.Fatalf("Fail 返回 %d 字节，超过上限", len(got))
+	}
+	if !failResult.IsError {
+		t.Fatal("Fail 仍要标记 IsError")
+	}
+	if spilled == 0 {
+		t.Fatal("超限内容应当落盘")
+	}
+}
+
+// TestSmallTextPassesThrough 确认小文本不受影响。
+func TestSmallTextPassesThrough(t *testing.T) {
+	result, _, _ := Text("✅ 已创建实体 苹果")
+	if got := textOf(t, result); got != "✅ 已创建实体 苹果" {
+		t.Fatalf("小文本应原样返回: %q", got)
+	}
+}

@@ -103,3 +103,23 @@ func jsonOrSpill(value any) (string, error) {
 	}
 	return string(notice), nil
 }
+
+// spillText 把一段过大的纯文本落盘，返回给人看的一句话。
+//
+// 与 jsonOrSpill 的区别：这里没有结构化字段可嵌，所以返回的是**纯文本**，
+// 直接把路径写在句子里——调用方是把它当消息读的，不是当 JSON 解析。
+func spillText(text string) (string, error) {
+	var file string
+	var spillErr error
+	if spillHook != nil {
+		file, spillErr = spillHook([]byte(text))
+	}
+	if spillErr != nil {
+		return "", fmt.Errorf("落盘失败: %w", spillErr)
+	}
+	if file == "" {
+		return "", fmt.Errorf("响应 %d 字节超过上限 %d，且未配置落盘", len(text), MAX_RESULT_BYTES)
+	}
+	return fmt.Sprintf("响应 %d 字节超过单条上限 %d，完整内容已写入 %s（用 dump_search / dump_read 读取）",
+		len(text), MAX_RESULT_BYTES, file), nil
+}
