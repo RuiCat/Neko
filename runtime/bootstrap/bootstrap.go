@@ -210,6 +210,9 @@ func New(options Options) (*Runtime, error) {
 		log.Printf("astrbox: 函数 '%s' 注册失败: %v", name, err)
 	})
 	reg.SetFunctionSink(eventSystem)
+	// 规则静态检查要知道「这个函数名注册了吗」。apply 时会用它顺手检查，
+	// 启动时 LintAllRules 也用它。
+	reg.SetFuncExistence(funcs)
 
 	diagStore := diagnostics.New(diagnostics.DEFAULT_CAPACITY)
 	reg.SetDiagnostics(diagStore)
@@ -249,6 +252,13 @@ func New(options Options) (*Runtime, error) {
 				log.Printf("astrbox:   %s 悬空 %v", diff.EntityID, diff.Orphaned)
 			}
 		}
+	}
+
+	// 规则静态检查：引用了不存在的函数/字段的规则永远不会触发，
+	// 而症状只是「什么都不发生」。在这里把可判定的那部分报出来，
+	// 用不着等跑几天才发现。
+	if linted := reg.LintAllRules(funcs); linted > 0 {
+		log.Printf("astrbox: 规则静态检查发现 %d 个问题（见 diagnostics_query）", linted)
 	}
 
 	log.Printf("astrbox: 实体 %d, 模板 %d, 规则 %d, 脚本 %d (replayed=%d skipped=%d failed=%d)",

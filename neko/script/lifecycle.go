@@ -11,6 +11,7 @@ package registry
 
 import (
 	"fmt"
+	"github.com/RuiCat/Neko/neko/engine"
 	"sort"
 	"strings"
 
@@ -243,13 +244,79 @@ func (r *Registry) applyScript(opts ApplyOptions, persist bool) (result *ApplyRe
 		return result
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if old := r.entries[key]; old != nil && old.Hash == newHash && !opts.Force {
+		r.mu.Unlock()
 		result.Noop = true
 		return result
 	}
 	r.commitLocked(result, opts, key, newHash, prepared, persist)
+	r.mu.Unlock()
+	// 刚应用完就顺手检查一遍：规则引用的函数/字段是否真的存在。
+	//
+	// **必须在解锁之后**：appendLintWarnings 会调 r.Get / r.allRules，
+	// 那些自己要拿锁。原来写成 defer Unlock + 这里调用 → 自锁死，
+	// 整台服务在启动时挂住（日志停在 replayed 之前，看着像跑得很慢）。
+	r.appendLintWarnings(result)
 	return result
+}
+
+// appendLintWarnings 把本脚本规则的静态检查结果并进 result.Warnings。
+//
+// 只报 warning 不报 error：脚本本身是合法的（编译过了），只是引用了
+// 不存在的东西。打断 apply 会让一个小笔误变成「什么都写不进去」。
+func (r *Registry) appendLintWarnings(result *ApplyResult) {
+	if result == nil || !result.OK {
+		return
+	}
+	for _, lint := range r.lintRulesOwnedBy(result.Script) {
+		if lint.ParseError != "" {
+			result.Warnings = append(result.Warnings, ApplyError{
+				Severity: "warning", Block: lint.RuleID,
+				Message: "条件表达式编译失败: " + lint.ParseError,
+				Hint:    "这个规则永远不会触发；检查括号配对与运算符",
+			})
+		}
+		for _, name := range lint.MissingFuncs {
+			result.Warnings = append(result.Warnings, ApplyError{
+				Severity: "warning", Block: lint.RuleID,
+				Message: "引用了未注册的函数 '" + name + "'",
+				Hint:    "函数体可能解析失败（多行字典字面量是常见原因），或拼错了名字",
+			})
+		}
+		if len(lint.MissingPaths) > 0 {
+			result.Warnings = append(result.Warnings, ApplyError{
+				Severity: "warning", Block: lint.RuleID,
+				Message: "引用了模板里没有的字段: " + strings.Join(lint.MissingPaths, ", "),
+				Hint:    "检查域名字是否已在模板里声明",
+			})
+		}
+	}
+}
+
+// lintRulesOwnedBy 只检查某个脚本自己的规则。
+//
+// 过滤靠 Entry.Rules（脚本 → 它注册了哪些规则 id）。不按 Owner 过滤：
+// 一个实体可能有多个脚本，全查会把别人的问题重复报一遍。
+func (r *Registry) lintRulesOwnedBy(scriptKey string) []engine.RuleLint {
+	entry := r.Get(scriptKey)
+	if entry == nil {
+		return nil
+	}
+	own := make(map[string]bool, len(entry.Rules))
+	for id := range entry.Rules {
+		own[id] = true
+	}
+	if len(own) == 0 {
+		return nil
+	}
+	all := r.allRules()
+	filtered := make([]engine.Rule, 0, len(own))
+	for _, rule := range all {
+		if own[rule.ID] {
+			filtered = append(filtered, rule)
+		}
+	}
+	return engine.LintRules(filtered, engineLinter{funcs: r.funcExistence}, r.pathExists)
 }
 
 // Remove drops a script and releases its templates and rules.

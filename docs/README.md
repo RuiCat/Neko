@@ -15,6 +15,7 @@
 | [mcp-tools.md](mcp-tools.md) | MCP 工具参考（参数与语义） |
 | [mcp-response-limits.md](mcp-response-limits.md) | 响应体积约束：四层防护、落盘与检索、dump 生命周期 |
 | [autonomy.md](autonomy.md) | 自主行为：不等模型指示，自己把吃解决掉；四层找饭链与四个坑 |
+| [rule-lint.md](rule-lint.md) | 规则静态检查：启动/apply 时发现「引用了不存在的东西」 |
 | [known-gaps.md](known-gaps.md) | 已知功能缺口：建模了但没实现的部分（关系系统等） |
 | [workspace-plan.md](workspace-plan.md) | 实体工作区：`shared/` `self/` 两类根、工具、隔离、`emote_rebuild` 的 vfs 例外 |
 | [ws-library-plan.md](ws-library-plan.md) | `ws` 库：只推送、按分区订阅、订阅授权 |

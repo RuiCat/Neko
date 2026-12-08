@@ -24,6 +24,9 @@ type Registry struct {
 	sourcesMu sync.RWMutex
 	store     RegistryStore
 	engine    RegistryEngine
+	// funcExistence 回答「这个函数名注册了吗」，供 apply 时的规则静态检查用。
+	// 与 sink 分开：sink 是写入口，这里只需要读。
+	funcExistence FuncExistence
 	// fs is the scope scripts.json lives in.
 	fs vfs.FS
 	// scriptsFS is the scope script sources live in. Nil means "same as fs",
@@ -87,6 +90,12 @@ func (r *Registry) Get(name string) *Entry {
 
 // SetFunctionSink wires @函数/@事件 registration (optional).
 func (r *Registry) SetFunctionSink(sink FunctionSink) { r.sink = sink }
+
+// SetFuncExistence wires the function table the rule linter asks about.
+//
+// 和 SetFunctionSink 分开：sink 是写入口（注册/注销函数），
+// 这里只需要读（「这个函数名存在吗」）。混在一起会让测试很难只装一半。
+func (r *Registry) SetFuncExistence(funcs FuncExistence) { r.funcExistence = funcs }
 
 // SetDiagnostics wires the shared diagnostic store (optional).
 func (r *Registry) SetDiagnostics(store diagnostics.StoreAPI) { r.diagnostics = store }
