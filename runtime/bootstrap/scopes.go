@@ -24,6 +24,9 @@ var toolGroupPrefix = []struct {
 	{"world_clock", nekomcp.GroupEngine},
 	{"event_log", nekomcp.GroupEngine},
 	{"inventory", nekomcp.GroupEngine},
+	{"rules_list", nekomcp.GroupEngine},
+	// 大响应落盘后的取数工具：读自己产生的 dump，与 inventory 同组。
+	{"dump_", nekomcp.GroupEngine},
 	{"stats", nekomcp.GroupEngine},
 	{"snapshot", nekomcp.GroupEngine},
 

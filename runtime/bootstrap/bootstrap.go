@@ -398,6 +398,11 @@ const SHARED_DIR = "shared"
 func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	server := mcpserver.New(r.Store, r.Machine, r.Registry)
 	server.SetDataDir(r.DataDir)
+	// 工具响应超过 64 KiB 时落盘到 <数据目录>/dumps/ 并把路径回给调用方。
+	// 不截断：截断后的 JSON 不可解析，调用方既拿不到数据也看不出缺了什么。
+	nekomcp.SetSpillHook(func(payload []byte) (string, error) {
+		return mcpserver.WriteSpill(r.DataDir, nekomcp.SpillName(), payload)
+	})
 	// 实体工作区：每个实体一块独立目录，文件/记忆/任务/对话都在里面。
 	server.SetRoots(&workspace.Roots{
 		Manager: workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR),

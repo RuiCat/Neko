@@ -2,9 +2,12 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/RuiCat/Neko/neko/engine"
 	"github.com/RuiCat/Neko/neko/script"
 )
 
@@ -59,6 +62,10 @@ func (s *Server) addScriptTools(server *mcp.Server) {
 	s.addScriptReloadTool(server)
 }
 
+// MAX_RULES_PAGE 是 rules_list 单页上限。规则带完整条件与动作，一条几 KB，
+// 100 条已经在 30 KB 量级——再大就该用 query 缩小范围而不是翻页。
+const MAX_RULES_PAGE = 100
+
 type inventoryArgs struct{}
 
 func (s *Server) addInventoryTool(server *mcp.Server) {
@@ -67,16 +74,77 @@ func (s *Server) addInventoryTool(server *mcp.Server) {
 		Description: "查看实体/模板/规则/脚本的库存统计。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args inventoryArgs) (*mcp.CallToolResult, any, error) {
 		// 库存统计按这次调用的视图算：绑定连接只统计自己 + 全局库。
+		//
+		// **只给计数与 id，不给规则/模板全文**。返回全文时实测 162 KB
+		// （216 条规则的定义），客户端拼进上下文直接卡死。要明细用
+		// rules_list / entity_state_get 这些带分页的专用工具。
 		store := s.resolveStore(ctx)
 		entities := make([]map[string]any, 0, store.Count())
 		for _, ent := range store.ListAll() {
 			entities = append(entities, map[string]any{"id": ent.ID, "type": ent.Type})
 		}
+		rules := s.machine.Rules()
+		byPriority := map[string]int{}
+		for _, rule := range rules {
+			byPriority[fmt.Sprintf("%d", rule.Priority/1000*1000)]++
+		}
 		return jsonResult(map[string]any{
 			"entities": entities, "entity_count": store.Count(),
 			"templates": store.ListTemplates(), "template_count": len(store.ListTemplates()),
-			"rules": s.machine.Rules(), "rule_count": len(s.machine.Rules()),
-			"scripts": s.registry.List(), "script_count": len(s.registry.List()),
+			"rule_count":    len(rules),
+			"rules_by_band": byPriority,
+			"scripts":       s.registry.List(), "script_count": len(s.registry.List()),
+			"提示": "这里是统计。规则全文用 rules_list（带分页），单个实体数据用 entity_state_get",
+		})
+	})
+
+	type rulesListArgs struct {
+		Limit  int    `json:"limit,omitempty" jsonschema:"最多返回多少条；默认 20，上限 100"`
+		Offset int    `json:"offset,omitempty" jsonschema:"从第几条开始；默认 0"`
+		Query  string `json:"query,omitempty" jsonschema:"按 id/描述/主体过滤（子串匹配，留空表示全部）"`
+	}
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "rules_list",
+		Description: fmt.Sprintf("分页列出规则（含条件与动作）。用 query 过滤到关心的那几条，"+
+			"别一次拉全量——全量规则定义有上百 KB。单页上限 %d 条。", MAX_RULES_PAGE),
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args rulesListArgs) (*mcp.CallToolResult, any, error) {
+		all := s.machine.Rules()
+		query := strings.ToLower(strings.TrimSpace(args.Query))
+		filtered := make([]engine.Rule, 0, len(all))
+		for _, rule := range all {
+			if query == "" {
+				filtered = append(filtered, rule)
+				continue
+			}
+			haystack := strings.ToLower(rule.ID + " " + rule.Desc + " " + rule.Match)
+			if strings.Contains(haystack, query) {
+				filtered = append(filtered, rule)
+			}
+		}
+		offset := args.Offset
+		if offset < 0 {
+			offset = 0
+		}
+		if offset > len(filtered) {
+			offset = len(filtered)
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 20
+		}
+		if limit > MAX_RULES_PAGE {
+			limit = MAX_RULES_PAGE
+		}
+		end := offset + limit
+		if end > len(filtered) {
+			end = len(filtered)
+		}
+		return jsonResult(map[string]any{
+			"total":  len(filtered),
+			"offset": offset,
+			"shown":  end - offset,
+			"rules":  filtered[offset:end],
+			"提示":     "还有更多就带 offset 继续取",
 		})
 	})
 }

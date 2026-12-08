@@ -2,7 +2,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,12 +13,15 @@ func Text(text string) (*sdk.CallToolResult, any, error) {
 }
 
 // JSON renders value as a JSON text result.
+//
+// 超过 MAX_RESULT_BYTES 的响应不会整包返回：落盘并给出访问路径，
+// 见 spill.go。不截断是有意的——截断后的 JSON 不可解析，比报错更难处理。
 func JSON(value any) (*sdk.CallToolResult, any, error) {
-	raw, err := json.Marshal(value)
+	text, err := jsonOrSpill(value)
 	if err != nil {
-		return Text("❌ 序列化失败: " + err.Error())
+		return Text("❌ " + err.Error())
 	}
-	return Text(string(raw))
+	return Text(text)
 }
 
 // Fail renders a failure as a text result prefixed with ❌.

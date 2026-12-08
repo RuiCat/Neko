@@ -218,6 +218,8 @@ func (s *Server) Registry() *nekomcp.Registry {
 	reg.AddGroup(nekomcp.GroupScript, "script_reload", s.addScriptReloadTool)
 	// 模板对齐：把内核新增的字段补到老实体身上（启动时也自动跑一次）。
 	reg.AddGroup(nekomcp.GroupEngine, "schema_sync", s.addSchemaSyncTool)
+	// 大响应落盘后的取数工具：先在 dump 里检索，再按 offset 分块读。
+	reg.AddGroup(nekomcp.GroupEngine, "dump", s.addDumpTools)
 	reg.AddGroup(nekomcp.GroupPersona, "training", s.addTrainingTools)
 	reg.AddGroup(nekomcp.GroupPipeline, "flow", s.addFlowTool)
 	reg.AddGroup(nekomcp.GroupPipeline, "ops", s.addOpsTools)
