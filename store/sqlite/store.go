@@ -197,7 +197,11 @@ func (s *Store) loadEntitiesLocked() error {
 		ent, err := entity.CreateEntityWithTypes(item.id, types, s.templates, s.parents, nil, nil)
 		if err != nil {
 			// 类型链缺失（模板还没入库）时不阻塞加载：实体仍然存在，只是没有模板默认值。
-			ent = &entity.Entity{ID: item.id, Type: item.typeName}
+			//
+			// Data 必须初始化成空 map 而不是留 nil：紧接着的
+			// attachFieldsLocked 会把库里的字段写回这个实体，nil map 写不进去
+			// （会 panic）。这也是「一个模板缺失不该让整个服务起不来」的底线。
+			ent = &entity.Entity{ID: item.id, Type: item.typeName, Data: map[string]any{}}
 		}
 		if err := s.attachFieldsLocked(ent); err != nil {
 			return err
