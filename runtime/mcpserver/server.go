@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/RuiCat/Neko/config"
 	"github.com/RuiCat/Neko/embedding"
 	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/neko/diagnostics"
@@ -278,9 +277,13 @@ var (
 )
 
 type entityGetArgs struct {
-	Entity      string `json:"entity" jsonschema:"实体ID（例如某个角色或场景的 id）"`
-	Path        string `json:"path,omitempty" jsonschema:"点分路径，如 身体.体力；留空返回完整数据"`
-	Diagnostics string `json:"diagnostics,omitempty" jsonschema:"诊断附加内容：none/summary/full，默认 summary"`
+	Entity string `json:"entity,omitempty" jsonschema:"单个实体ID（例如某个角色或场景的 id）"`
+	// Entities 是一次读多个实体：与 entity 二选一，也可以同时给（合并去重）。
+	Entities []string `json:"entities,omitempty" jsonschema:"一次读多个实体ID（最多 50 个）；与 entity 合并去重"`
+	Path     string   `json:"path,omitempty" jsonschema:"单个点分路径，如 身体.体力；留空返回完整数据"`
+	// Paths 是一次读多个路径：每个实体会返回这些路径的值，缺的放进 missing。
+	Paths       []string `json:"paths,omitempty" jsonschema:"一次读多个路径（最多 50 个）；与 path 合并去重"`
+	Diagnostics string   `json:"diagnostics,omitempty" jsonschema:"诊断附加内容：none/summary/full，默认 summary"`
 }
 
 type entitySetArgs struct {
@@ -291,7 +294,12 @@ type entitySetArgs struct {
 }
 
 type entityQueryArgs struct {
-	Query string `json:"query" jsonschema:"查询表达式：类型通配 / 实体ID / key:字段=值 / 路径=值"`
+	Query string `json:"query,omitempty" jsonschema:"单条查询：类型通配 / 实体ID / key:字段=值 / 路径=值"`
+	// Queries 是多条查询，取并集（按实体 id 去重）。
+	// 与 query 二选一，也可以都给（一起算）。
+	Queries []string `json:"queries,omitempty" jsonschema:"多条查询，取并集；与 query 二选一或同时给"`
+	// Limit 限制返回条数（默认 200，上限 200）。
+	Limit int `json:"limit,omitempty" jsonschema:"最多返回多少条（默认 200）"`
 }
 
 type entityCreateArgs struct {
@@ -306,26 +314,16 @@ type entityDeleteArgs struct {
 
 func (s *Server) addEntityTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "entity_state_get",
-		Description: "读取实体状态值；不填 path 返回完整数据。",
+		Name: "entity_state_get",
+		Description: "读取实体状态值。单目标：entity + path（不填 path 返回完整数据）。" +
+			"多目标：entities[] + paths[]（任一可为空），一次读多个实体/路径，" +
+			"不存在的实体与越权的实体进 errors，缺的字段进 missing，其余照常返回。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args entityGetArgs) (*mcp.CallToolResult, any, error) {
-		if err := s.checkEntityAccess(ctx, args.Entity); err != nil {
+		batch, err := args.normalize()
+		if err != nil {
 			return fail("%s", err)
 		}
-		ent := s.resolveStore(ctx).Get(args.Entity)
-		if ent == nil {
-			return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs(ctx)))
-		}
-		if args.Path == "" {
-			payload := map[string]any{"实体": ent.ID, "类型": ent.Type, "数据": ent.Snapshot()}
-			s.attachDiagnostics(payload, ent, args.Diagnostics)
-			return jsonResult(payload)
-		}
-		value, err := ent.Get(args.Path)
-		if err != nil {
-			return fail("路径 '%s' 不存在（实例和模板都没有）", args.Path)
-		}
-		return jsonResult(map[string]any{"实体": ent.ID, "路径": args.Path, "值": value})
+		return jsonResult(s.readBatch(ctx, batch))
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -350,23 +348,22 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
-		Name:        "entity_query",
-		Description: "查询实体：类型通配 / by id / key:查询 / 字段值查询。",
+		Name: "entity_query",
+		Description: "查询实体：类型通配 / by id / key:查询 / 字段值查询。" +
+			"queries[] 可一次给多条，结果取并集（按实体 id 去重）；limit 限制返回条数（默认 200）。",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args entityQueryArgs) (*mcp.CallToolResult, any, error) {
-		entities, err := s.resolveStore(ctx).Query(args.Query)
+		queries := dedupeStrings(append(append([]string(nil), args.Queries...), args.Query))
+		if len(queries) == 0 {
+			return fail("缺少 query 或 queries")
+		}
+		if len(queries) > MaxBatchQueries {
+			return fail("一次最多 %d 条查询（给了 %d 条）", MaxBatchQueries, len(queries))
+		}
+		payload, err := s.runQueries(ctx, queries, args.Limit)
 		if err != nil {
-			return fail("查询失败: %s", err)
+			return fail("%s", err)
 		}
-		rows := make([]map[string]any, 0, len(entities))
-		cfg := config.Current()
-		for _, ent := range entities {
-			rows = append(rows, map[string]any{
-				"id": ent.ID, "type": ent.Type, "keys": ent.Keys,
-				cfg.StateGroup:           ent.GetOrNone(cfg.StateGroup),
-				cfg.DefaultStateSubgroup: ent.GetOrNone(cfg.DefaultStateSubgroup),
-			})
-		}
-		return jsonResult(map[string]any{"query": args.Query, "count": len(rows), "entities": rows})
+		return jsonResult(payload)
 	})
 
 	mcp.AddTool(server, &mcp.Tool{

@@ -34,15 +34,25 @@
 
 ### `entity_state_get`
 
-读取实体状态。
+读取实体状态。**支持多目标**：一次读多个实体 × 多个路径。
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `entity` | string | 是 | 实体 ID，如 `猫猫` |
-| `path` | string | 否 | 点分路径，如 `身体.体力`；留空返回完整 `data` |
+| `entity` | string | 否 | 单个实体 ID；与 `entities` 合并去重 |
+| `entities` | string[] | 否 | 一次读多个实体（≤ 50） |
+| `path` | string | 否 | 点分路径；与 `paths` 合并去重；留空返回完整 `data` |
+| `paths` | string[] | 否 | 一次读多个路径（≤ 50） |
 | `diagnostics` | string | 否 | `none` / `summary`（默认）/ `full`；附加当前状态机诊断 |
 
-返回 `{"实体","类型","数据"}` 或 `{"实体","路径","值"}`。完整数据查询在诊断非空时额外带
+返回形状：
+
+- **单实体单路径**：`{"实体","路径","值"}`（与旧版一致，老调用方不用改）
+- **其它**：`{"count","requested","results":[{"entity","type","values"|"data","missing"}],"errors":[]}`
+
+`errors` 里是「不存在的实体 / 没有权限的实体」，其余目标照常返回——
+一条坏数据不该让整批失败。`missing` 是该实体没有的字段。
+
+完整数据查询在诊断非空时额外带
 `diagnostics` 字段：`{"generation","summary":{"total","error","warning","info","overflow"},"items":[...],"truncated"}`。
 `items` 默认最多 3 条（`full` 为 50 条），单条消息截断到 200 字；`none` 完全不出现该字段。
 
@@ -97,9 +107,21 @@
 
 | 参数 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `query` | string | 是 | `角色基础[*]`（类型通配）/ `猫猫`（ID）/ `key:场景=客厅`（Key）/ `状态.身体=疲惫`（字段值） |
+| `query` | string | 否 | 单条查询；与 `queries` 合并去重 |
+| `queries` | string[] | 否 | 多条查询（≤ 20），结果取**并集**并按实体 id 去重 |
+| `limit` | int | 否 | 最多返回多少条（默认 200） |
 
-返回 `{"query","count","entities":[{"id","type","keys","状态","身体"}]}`。
+支持的查询语法：`实体ID` / `[*]`（全部）/ `类型[*]`（该类型的全部）/
+`类型[名字]` / `key:键=值` / `路径=值`。
+
+返回 `{"queries":[{"query","matched","visible"}],"count","entities":[...],"truncated"}`。
+`matched` 是命中的条数，`visible` 是权限过滤后能看到的条数——
+两者不同说明有目标不在凭据的绑定范围内。
+
+多实体凭据（一把 key 绑多个角色）会扫每个绑定角色自己的库，
+所以 `[*]` 能同时看到猫猫和梦梦。
+
+详见 [batch-query.md](batch-query.md)。
 
 ### `entity_create`
 
@@ -108,6 +130,50 @@
 | `type` | string | 是 | 类型名，需存在模板或继承链 |
 | `name` | string | 是 | 唯一实体 ID |
 | `data` | string | 否 | 初始数据 JSON，覆盖模板 |
+
+## 观察（只拿变化）
+
+### `observation_get`
+
+**「她刚才变了什么」用这个，不要轮询 `entity_state_get`。**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `entity` | string | 否 | 单个实体；与 `entities` 合并去重 |
+| `entities` | string[] | 否 | 一次查多个实体（≤ 20） |
+| `scope` | string | 否 | 直接给 scope（如 `entity:角色:猫猫`），优先于 entity |
+| `since` | int64 | 否 | 游标：只返回 seq > since；单 scope 用 |
+| `since_by_scope` | object | 否 | 每个 scope 各自的游标；**优先于 `since`**，多实体时用 |
+| `mode` | string | 否 | `delta`（默认，变化流）/ `state`（当前值投影） |
+| `paths` | string[] | 否 | 只看这些路径前缀（点号边界），如 `["角色状态"]` |
+| `limit` | int | 否 | 单 scope 最多返回多少条（默认按策略预算 12，**显式值可覆盖到 200**） |
+
+返回（单 scope delta）：
+
+```jsonc
+{"ok": true, "scope": "entity:角色:猫猫", "version": 1101, "since": 0,
+ "cursor": 1101, "truncated": false, "dropped": 6,
+ "events": [{"path": "角色状态.体力", "from": 100, "to": 81,
+             "tier": "normal", "tick_id": "direct:mcp", "at": "..."}]}
+```
+
+返回（多实体）：
+
+```jsonc
+{"ok": true, "mode": "delta",
+ "results": [{"scope": "...", "since": 0, "cursor": 1101, "events": [...], "truncated": false}],
+ "cursors": {"entity:角色:猫猫": 1101, "entity:角色:梦梦": 1085}}
+```
+
+**`cursors` 原样回传给 `since_by_scope` 就能续读**，不必自己算游标。
+
+`dropped` 只统计被策略丢掉的（噪声 / 阈值 / 合并净零），**不含被 `paths` 过滤掉的**。
+
+为什么要 `paths`：一个 tick 会写几十个 `行为.*` / `器官性状.*` / `代谢.*` 字段，
+它们是 normal 级，会把 12 条预算占满，`角色状态.*` 很容易挤不进来（实测过）。
+只看关心字段时务必带 `paths`。
+
+详见 [changes-only.md](changes-only.md)。
 
 ## 状态机
 
