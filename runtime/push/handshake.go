@@ -59,7 +59,21 @@ func (p *Pusher) handshake(staticToken string, r *http.Request) nekows.Handshake
 				return p.partitionFromKey(given, wanted)
 			}
 			// ── 静态 token 模式（monitor 面板） ──
-			if staticToken != "" && given != staticToken {
+			//
+			// `staticToken == ""` 曾经等于「不校验」：两个条件都不成立，
+			// 于是无凭据、错凭据、跨分区订阅**全部放行**。而装配层那时
+			// 传的正是空串（`pusher.Handler("")`）且没装凭据表——
+			// 也就是说这条 WS 端点在真实部署里从来没有鉴权。
+			//
+			// 改成**默认拒绝**：没有凭据表、又没有静态 token，就不许连。
+			// 「什么都不配」不能解释成「谁都可以」，那是把默认值当成了授权。
+			//
+			// 本机调试要匿名连接的话，显式传一个 token（哪怕是空实现）：
+			// 显式配置的东西才代表意图。
+			if staticToken == "" {
+				return "", fmt.Errorf("WS 端点未配置凭据（既无凭据库也无静态 token），拒绝连接")
+			}
+			if given != staticToken {
 				return "", fmt.Errorf("token 不匹配")
 			}
 			if wanted == "" {

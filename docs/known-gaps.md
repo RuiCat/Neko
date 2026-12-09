@@ -266,3 +266,43 @@
 `store/sqlite/store.go` 的 fallback 分支也顺手初始化了 `Data`。
 
 回归测试：`neko/entity/setNilData_test.go`。
+
+## WS 端点曾经完全没有鉴权（已修）
+
+**现象**：`/ws` 上任何请求都能握手成功——无凭据、错凭据、拿梦梦的凭据
+订猫猫的分区，全部返回 `101 Switching Protocols`。
+
+**根因是两处叠加**：
+
+1. 装配层调用 `pusher.Handler("")`——静态 token 是空串
+2. `pusher.SetKeys(runtime.Keys)` **从来没被调用过**
+
+于是 `handshake()` 里两个分支都不成立：
+
+```go
+if p.keys != nil { ... }                          // keys 是 nil
+if staticToken != "" && given != staticToken { }  // staticToken 是 ""
+```
+
+**「未配置」被当成了「不校验」**——把默认值当成了授权。
+
+HTTP 那一侧早就在用 `BearerAuthFromDB`，WS 挂在同一个端口上却只做了一半。
+这个漏洞不会自己暴露：服务正常、日志正常、功能正常，只是谁都能订阅。
+
+**已修**：
+
+- `runtime/cli/serve.go` 接上 `pusher.SetKeys(runtime.Keys)`
+- `runtime/push/handshake.go` 改成**默认拒绝**：既无凭据库又无静态 token 时
+  明确报错，不再放行
+
+实测（同一台机器，改前 → 改后）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 无凭据 | 101 | **401** |
+| 错凭据 | 101 | **401** |
+| A 的凭据订 B 的分区 | 101 | **401** |
+| 非管理凭据订聚合分区 | 101 | **401** |
+| 正确凭据（子协议/头/Bearer） | 101 | 101 |
+
+回归测试：`runtime/push/handshakeAuth_test.go`。
