@@ -241,13 +241,15 @@ func New(options Options) (*Runtime, error) {
 	// 启动时 LintAllRules 也用它。
 	reg.SetFuncExistence(funcs)
 
-	replay := reg.ReplayAll()
-	// 引导条件：注册表为空，**或者** 磁盘上有未注册的源文件。
+	// 引导**必须先于**重放。
 	//
-	// 只看「注册表为空」会漏掉最常见的情况：内核加了一对新脚本
-	// （模型 + 函数 + 规则），注册表里已有的那些照旧重放，新文件永远
-	// 进不来——诊断里报着 orphan，但没人处理。实测新增关系内核的三个
-	// 文件时只有 relationModel 生效，规则一条都没加载。
+	// 反过来的顺序会漏掉一种很具体的情况：新加一个内核（模型 + 函数 + 规则），
+	// 同时把它的模板名写进 `@实体 角色基础 [...]`。重放先跑的时候，
+	// 新模板还没注册，于是 `角色基础` 的组合失败：
+	//   组合模板 '角色基础' 的父模板 '作息内核' 不存在
+	// 而引导随后成功注册了模板——所以最终模板都在，只有组合那一步失败，
+	// 而且只在**首次带新内核启动**时失败一次（下次启动新模板已存在，
+	// 重放就能成功）。这种「第一次失败、第二次自愈」的 bug 最难查。
 	if len(reg.List()) == 0 || reg.HasUnregisteredSources() {
 		seeded, err := reg.BootstrapFromSources()
 		if err != nil {
@@ -257,6 +259,7 @@ func New(options Options) (*Runtime, error) {
 				len(seeded.Replayed), len(seeded.Failed))
 		}
 	}
+	replay := reg.ReplayAll()
 	// 模板对齐：把内核新增的字段补到老实例身上。
 	//
 	// 必须在重放之后：重放会把最新模板装进 store，对齐才有依据。
@@ -292,6 +295,21 @@ func New(options Options) (*Runtime, error) {
 		log.Printf("astrbox: 重放失败脚本: %v", replay.Failed)
 		for name, details := range replay.Details {
 			log.Printf("  - %s: %v", name, details)
+			// 也进诊断。
+			//
+			// 只打日志的话，这件事只在启动那一瞬间可见；而它的后果
+			// （那个脚本的规则一条都没加载）要等很久才显形，
+			// 显形时表现为「某个功能莫名不工作」，几乎不可能回溯到
+			// 启动时那一行日志。实测加新内核时 metabolismAttach 组合失败，
+			// 角色就少了一整个域的字段。
+			diagStore.Add(diagnostics.Record{
+				Code:     "script.replay.failed",
+				Severity: diagnostics.SEVERITY_ERROR,
+				Source:   "rule-lint",
+				Script:   name,
+				Message:  "脚本重放失败: " + strings.Join(details, "; "),
+				Hint:     "组合模板缺父模板时，多半是引导与重放的顺序反了（新内核首次启动）",
+			})
 		}
 	}
 	if findings := reg.ScanConsistency(); findings > 0 {

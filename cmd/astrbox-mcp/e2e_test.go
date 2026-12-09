@@ -290,7 +290,10 @@ func TestMCPHTTPAuth(t *testing.T) {
 	}()
 
 	url := "http://" + addr + "/mcp"
-	deadline := time.Now().Add(15 * time.Second)
+	// 45 秒而不是 15 秒：启动要重放全部脚本（现在 139 个），
+	// 机器忙的时候（并行跑测试）光重放就可能十几秒。
+	// 15 秒在脚本数增长之后会偶发超时——那不是功能坏了，是等得不够。
+	deadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(deadline) {
 		response, err := http.Post(url, "application/json", strings.NewReader("{}"))
 		if err == nil {
