@@ -325,3 +325,95 @@ func TestRoutineSleepSurvivesLowDebt(t *testing.T) {
 		t.Errorf("离开作息睡眠时段后应清掉标记，实际 %v", inSleep)
 	}
 }
+
+// TestRoutineGoesToToyRoom 验证「玩」不在同屋时会先去邻屋。
+//
+// 这条补的是上一轮明确记录的限制：下午该玩时角色在厨房、玩具在客厅，
+// 作息就空过了。食物和水早就有「邻屋」查询，玩具没有。
+func TestRoutineGoesToToyRoom(t *testing.T) {
+	rt, err := New(Options{DataDir: t.TempDir(), ScriptsDir: "../../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ent := routineSubject(t, rt)
+	setPhase(t, rt, "下午")
+	// 只安排「玩」，避免别的命中干扰。
+	ent.Set("作息.表", []any{map[string]any{"时段": "下午", "应做": "玩"}})
+	// 把角色放到一个没有玩具的房间。
+	moveToRoom(t, rt, ent, "厨房")
+
+	rt.Machine.Tick("")
+
+	action, _ := ent.Get("行动.当前")
+	target, _ := ent.Get("行动.目标")
+	if action != "换房间" {
+		t.Fatalf("玩具不在同屋时该去邻屋，实际 行动.当前=%v", action)
+	}
+	if target == "" || target == "厨房" {
+		t.Errorf("行动.目标 应指向有玩具的邻屋，实际 %v", target)
+	}
+	// 不该标成「本时段已做」——还没真玩到。
+	if recent, _ := ent.Get("作息.最近"); recent == "玩" {
+		t.Errorf("只是出发去玩，不该标成已履行作息")
+	}
+}
+
+// TestRoutinePlaysWhenToyPresent 验证玩具就在同屋时直接玩，不出门。
+func TestRoutinePlaysWhenToyPresent(t *testing.T) {
+	rt, err := New(Options{DataDir: t.TempDir(), ScriptsDir: "../../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ent := routineSubject(t, rt)
+	setPhase(t, rt, "下午")
+	ent.Set("作息.表", []any{map[string]any{"时段": "下午", "应做": "玩"}})
+	moveToRoom(t, rt, ent, "客厅") // 毛线球在这里
+
+	rt.Machine.Tick("")
+
+	if action, _ := ent.Get("交互.动作"); action != "玩" {
+		t.Errorf("玩具在同屋时该直接玩，实际 交互.动作=%v", action)
+	}
+	if recent, _ := ent.Get("作息.最近"); recent != "玩" {
+		t.Errorf("真玩到了才该标「已履行」，实际 %v", recent)
+	}
+}
+
+// TestAutonomyGoesToToyRoom 验证自主层（不靠作息）也会跨屋找玩具。
+func TestAutonomyGoesToToyRoom(t *testing.T) {
+	rt, err := New(Options{DataDir: t.TempDir(), ScriptsDir: "../../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ent := routineSubject(t, rt)
+	ent.Set("作息.启用", false) // 关掉作息，只看自主层
+	setPhase(t, rt, "上午")
+	ent.Set("生活.无聊", 90) // 无聊到阈值
+	moveToRoom(t, rt, ent, "厨房")
+
+	rt.Machine.Tick("")
+
+	if action, _ := ent.Get("行动.当前"); action != "换房间" {
+		t.Errorf("自主层也该去邻屋找玩具，实际 行动.当前=%v", action)
+	}
+	if state, _ := ent.Get("自主.状态"); state != "找玩具" {
+		t.Errorf("自主.状态 应为「找玩具」，实际 %v", state)
+	}
+}
+
+// moveToRoom 把角色挪到指定房间，并同步「上次探索场景」（避免好奇心规则
+// 把它当成探索而抢走交互动作）。
+func moveToRoom(t *testing.T, rt *Runtime, ent *entity.Entity, room string) {
+	t.Helper()
+	if err := ent.Set("位置.场景", room); err != nil {
+		t.Fatalf("移动到 %s: %v", room, err)
+	}
+	_ = ent.Set("好奇.上次探索场景", room)
+	_ = ent.Set("交互.动作", "")
+	_ = ent.Set("交互.目标", "")
+	_ = ent.Set("行动.当前", "")
+	_ = ent.Set("行动.阶段", "空闲")
+}
