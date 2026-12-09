@@ -96,6 +96,10 @@ type Runtime struct {
 	Embedding *embedding.Client
 	// Keys 是凭据表（只有 sqlite 后端有）；nil 表示退回配置文件模式。
 	Keys *sqlite.Store
+	// Roots 是工具可见的两类根（共享文件夹 + 实体工作区）。
+	// HTTP 文件端点要用它把「凭据绑定的实体」解析成实际目录，
+	// 所以这里要暴露出来，不能只在 NewMCPServer 内部构造完就丢掉。
+	Roots *workspace.Roots
 	// Router owns the 全局库 ⊕ 实体库 split. nil when the backend keeps one
 	// store (JSON).
 	Router      *router.Router
@@ -496,11 +500,12 @@ func (r *Runtime) NewMCPServer() *mcpserver.Server {
 	})
 	// 实体工作区：每个实体一块独立目录，文件/记忆/任务/对话都在里面。
 	workspaces := workspace.NewManager(r.Store.FileSystem(), WORKSPACE_DIR)
-	server.SetRoots(&workspace.Roots{
+	r.Roots = &workspace.Roots{
 		Manager: workspaces,
 		// 共享文件夹：全库一份，表情库住在它下面。
 		Shared: vfs.Sub(r.Store.FileSystem(), SHARED_DIR),
-	})
+	}
+	server.SetRoots(r.Roots)
 	// 信箱投影：让角色知道有人跟自己说过话。
 	//
 	// 消息存在 workspace 的对话目录（talk/inbox/*.json）里，而引擎不认识

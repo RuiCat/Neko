@@ -17,6 +17,7 @@ import (
 
 	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/runtime/bootstrap"
+	"github.com/RuiCat/Neko/runtime/fileapi"
 	"github.com/RuiCat/Neko/runtime/push"
 	"github.com/RuiCat/Neko/store/sqlite"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,6 +34,8 @@ type ServeOptions struct {
 	Addr       string
 	// WSPath 是 WebSocket 推送端点路径（默认 /ws）。空表示不启用。
 	WSPath string
+	// FilesPath 是带鉴权的文件直链端点（默认 /files）。空表示用默认值。
+	FilesPath string
 	// Emotes 为 true 时注册表情工具（需要 embedding 后端）。
 	Emotes bool
 	// Stateful 为 true 时保留会话（默认 false = stateless）。
@@ -125,10 +128,20 @@ func Serve(options ServeOptions) error {
 			// 回环之下也不能全放开——本机的其他用户进程一样能连。
 			log.Printf("astrbox: 警告：WS 无凭据库，仅接受回环地址的匿名连接")
 		}
-		// MCP 与 WS 挂在同一个 mux 上：一个端口，两种协议。
+		// 一个端口三种协议：MCP（JSON-RPC）、WS（推送）、files（带鉴权的文件直链）。
+		//
+		// files 是给界面用的：显示头像/表情只需要「一个 GET 拿到字节」，
+		// 用 MCP 工具取图不合适（那是给大模型的），用 ws 更不可能。
+		// 它走同一套 Bearer 凭据，实体只由凭据决定。
 		mux := http.NewServeMux()
 		mux.Handle("/", handler)
 		mux.Handle(wsPath, pusher.Handler(""))
+		filesPath := options.FilesPath
+		if filesPath == "" {
+			filesPath = "/files"
+		}
+		mux.Handle(filesPath, fileapi.New(runtime.Keys, runtime.Roots))
+		log.Printf("astrbox: 文件直链 %s?path=self:/<名字>（Bearer 鉴权，按实体隔离）", filesPath)
 		scheme := "http"
 		if options.CertFile != "" && options.KeyFile != "" {
 			scheme = "https"
@@ -156,6 +169,7 @@ func RunServe(args []string) error {
 	nightlyAt := fs.String("nightly-at", "", "夜间衰减时间 HH:MM（空 = 关闭）")
 	nightlyFactor := fs.Float64("nightly-factor", 0.5, "夜间衰减系数（0<factor<1）")
 	wsPath := fs.String("ws-path", "/ws", "WebSocket 推送端点路径（空 = 不启用）")
+	filesPath := fs.String("files-path", "/files", "带鉴权的文件直链端点路径")
 	emotes := fs.Bool("emotes", false, "注册表情工具（需要 embedding 后端；没有它 emote_find 会一直失败）")
 	stateful := fs.Bool("stateful", false, "保留 MCP 会话（默认 stateless：服务重启后客户端不必重新初始化）")
 	certFile := fs.String("cert", "", "TLS 证书链（PEM）；与 -key 一起给出才启用 HTTPS")
@@ -171,7 +185,7 @@ func RunServe(args []string) error {
 		DataDir: *dataDir, ScriptsDir: *scriptsDir, StoreKind: *storeKind,
 		ConfigPath: *configPath, EmoteDir: *emoteDir, Transport: *transport,
 		Addr: *addr, NightlyAt: *nightlyAt, NightlyFactor: *nightlyFactor,
-		Journal: *journal, WSPath: *wsPath,
+		Journal: *journal, WSPath: *wsPath, FilesPath: *filesPath,
 		CertFile: *certFile, KeyFile: *keyFile, Stateful: *stateful,
 		Emotes: *emotes,
 	})
