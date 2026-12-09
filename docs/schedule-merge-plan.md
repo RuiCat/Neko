@@ -24,7 +24,7 @@
    清掉。
 
 而且日程唯一的消费路径（兜底补全 → LLM）在当前环境是**空转**的：
-没有接 `neko-context` 驱动，`fallback.escalation` 一直报「已升级但无投递通道」。
+`serve` 模式下没有会话回合，`fallback.escalation` 会报「没有会话回合可投递」（预期行为，不是缺陷）。
 
 ## 2. 目标
 

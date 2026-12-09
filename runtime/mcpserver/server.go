@@ -108,9 +108,17 @@ type Server struct {
 	// router owns the 全局库 ⊕ 实体库 split. nil means "one store" (the
 	// historical single-library behaviour); resolveStore falls back to s.store.
 	router *router.Router
-	// resolver turns request headers into a Principal. nil means "no auth":
-	// every connection sees the union view (stdio, single-user deployments).
-	resolver nekomcp.Resolver
+	// 这里曾经有个 `resolver nekomcp.Resolver` 字段 + `SetResolver()` 安装点，
+	// 文档写着「装上之后每个连接就只看得到自己 + 全局库」。
+	//
+	// 它是**死 API**：字段只被 SetResolver 写，没有任何地方读。视图隔离
+	// 实际一直由 resolveStore() 实现——那里调 nekomcp.PrincipalFrom(ctx)，
+	// 再用 Router.View(principal.Entity) 拿到该实体的库。也就是说
+	// 「装上 resolver 才隔离」这句是错的：隔离本来就生效，跟这个字段无关。
+	//
+	// 删掉而不是保留，因为它比没有更危险——读代码的人会以为隔离开关在
+	// 这里，于是去查「谁调了 SetResolver」，查不到，再怀疑隔离没生效。
+	// （同类问题的完整清单见 docs/known-gaps.md 的「声明了能力但没接线」。）
 	// middleware is registered by the assembly layer (auth, scope, audit...).
 	// Applied in registration order when the SDK server is built.
 	middleware []nekomcp.Middleware

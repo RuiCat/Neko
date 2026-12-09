@@ -306,3 +306,49 @@ HTTP 那一侧早就在用 `BearerAuthFromDB`，WS 挂在同一个端口上却�
 | 正确凭据（子协议/头/Bearer） | 101 | 101 |
 
 回归测试：`runtime/push/handshakeAuth_test.go`。
+
+## 「声明了能力但没接线」——一次 Set* 方法审计
+
+WS 鉴权那个洞（`SetKeys` 定义了却从没被调用）不是孤例。把全仓库 61 个
+`Set*` 方法逐个对了一遍「谁调用 + 字段谁读」，13 个在非测试代码里没有
+直接调用点。逐条核实后：
+
+| 方法 | 结论 |
+|---|---|
+| `Server.SetResolver` | **死 API，已删**（见下） |
+| `Server.SetBoardPublisher`<br>`Server.SetEscalationPublisher`<br>`Server.SetContextDriver` | 设计如此：需要「会话回合」，`serve` 模式没有 |
+| `Hub.SetProvider` | 误报（`NewHub(provider, …)` 构造时传） |
+| `Server.SetWorkspaces` | 误报（`SetRoots` 内部赋值） |
+| `MemStore.SetPath` | 便利 API，给嵌入方 |
+| `Store.SetFileSystem` | 注释已写「tests and embedders」 |
+| `Board.SetConstraints`<br>`Bus.SetObserver`<br>`Client.SetEmbedder`<br>`Driver.SetErrorHandler` | 可选钩子，都有消费端，没装就不启用 |
+| `Server.SetSessionID` | 供 control plane 用，可选 |
+
+### 真正的问题：`SetResolver` 是死 API
+
+字段 `s.resolver` 只被 `SetResolver` 写，**没有任何地方读**，而它的文档写着
+「装上之后每个连接就只看得到自己 + 全局库」。
+
+那句是错的：视图隔离一直由 `resolveStore()` 实现——那里调
+`nekomcp.PrincipalFrom(ctx)` 再用 `Router.View(principal.Entity)` 拿库。
+隔离本来就生效，跟这个字段无关。
+
+留着比没有更危险：读代码的人会以为隔离开关在这里，于是去查「谁调了
+`SetResolver`」，查不到，再怀疑隔离没生效。已删除，原位置留了说明。
+
+### 顺带修正的误导文案
+
+`fallback.escalation` 原来写「已升级但无投递通道（未接上下文驱动）」，
+读起来像配错了什么。实测这个告警长期挂着 1–2 条，每轮 review 都要重新
+判断一遍「这是不是 bug」。
+
+改成明说「当前是纯 MCP 模式，没有会话回合可投递（预期行为）」，并给出
+真正该做的事（用 `neko-mcp context/chat` 而不是 `serve`）。
+
+### 审计脚本
+
+`tools/setAudit.py`——扫全仓库的 `Set*` 定义与 `.SetXxx(` 调用，列出没被
+调用的。**它只报「可疑」，不报「错误」**：误报来自构造时传参、内部赋值、
+给嵌入方的 API。每次都得逐条看。
+
+（`SetKeys` 那种真漏洞能被它抓到，因为它既没构造传参、也没有任何内部赋值。）

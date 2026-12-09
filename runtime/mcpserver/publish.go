@@ -87,6 +87,14 @@ func (s *Server) publishTick(result engine.TickResult) {
 
 // recordEscalationDiagnostic notes an unanswered fallback request when no
 // escalation publisher is wired. The code is stable so the panel can filter it.
+//
+// 这是**纯 MCP 部署下的预期行为**，不是配置缺失。`serve` 模式没有「会话回合」
+// 这个概念——没有人坐在那里等模型回复，所以「升级一条请求」没有地方可投。
+// 请求卡本身仍在 `请求.提示` 里，任何客户端都能读。
+//
+// 文案原来写「无投递通道（未接上下文驱动）」，读起来像配错了什么。实测这个
+// 告警在诊断里长期挂着 1–2 条，每轮 review 都要重新判断一遍「这是不是 bug」。
+// 改成明说「当前模式如此」，并给出真正该做的事。
 func (s *Server) recordEscalationDiagnostic(entityID string) {
 	if s.diagnostics == nil {
 		return
@@ -96,8 +104,8 @@ func (s *Server) recordEscalationDiagnostic(entityID string) {
 		Severity: diagnostics.SEVERITY_WARNING,
 		Source:   "mcpserver",
 		Entity:   entityID,
-		Message:  "兜底补全请求已升级但无投递通道（未接上下文驱动）",
-		Hint:     "该实体空闲且需求越线，请在会话里直接回应；自动起回合需要配置外部驱动（neko-context）",
+		Message:  "兜底补全请求已升级，但当前是纯 MCP 模式，没有会话回合可投递（预期行为）",
+		Hint:     "请求卡在 请求.提示 里，客户端可直接读；要让它自动起回合，用 neko-mcp context/chat 而不是 serve",
 	})
 }
 

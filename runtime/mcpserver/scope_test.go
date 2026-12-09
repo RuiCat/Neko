@@ -54,7 +54,10 @@ func scopeFixture(t *testing.T) (*Server, *entity.MemStore, *entity.MemStore) {
 	}
 	server := New(r, machine, reg)
 	server.SetRouter(r)
-	server.SetResolver(nekomcp.ResolverFunc(nekomcp.HeaderPrincipal))
+	// 这里曾经还有 `server.SetResolver(...)`。删掉之后这个 fixture 和下面
+	// 所有用例照常通过——正因为视图隔离靠的是 context 里的 Principal
+	// （principalCtx 注入，resolveStore 读取），跟那个字段无关。
+	// 那行是死 API 的残留，见 docs/known-gaps.md。
 	return server, cat, dog
 }
 
