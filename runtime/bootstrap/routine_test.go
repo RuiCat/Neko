@@ -417,3 +417,114 @@ func moveToRoom(t *testing.T, rt *Runtime, ent *entity.Entity, room string) {
 	_ = ent.Set("行动.当前", "")
 	_ = ent.Set("行动.阶段", "空闲")
 }
+
+// TestRoutineTwoHopPath 验证两跳寻路：角色在厨房、玩具在浴室。
+//
+// 家里拓扑是星形（客厅连卧室/厨房/浴室），从厨房去浴室必须经过客厅。
+// 只查一跳时角色在厨房就永远找不到浴室的玩具。
+//
+// 关键：返回的必须是**下一跳**（客厅）而不是远端房间（浴室）——
+// 行动一次只走一跳，目标不是直接邻居会被 房间可去() 拒掉。
+func TestRoutineTwoHopPath(t *testing.T) {
+	rt, err := New(Options{DataDir: t.TempDir(), ScriptsDir: "../../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ent := routineSubject(t, rt)
+	setPhase(t, rt, "下午")
+	ent.Set("作息.表", []any{map[string]any{"时段": "下午", "应做": "玩"}})
+
+	// 把毛线球挪到浴室（离厨房两跳），客厅清空。
+	moveItem(t, rt, "客厅:毛线球", "浴室")
+	moveToRoom(t, rt, ent, "厨房")
+
+	rt.Machine.Tick("")
+
+	target, _ := ent.Get("行动.目标")
+	if target != "客厅" {
+		t.Errorf("厨房 → 浴室的下一跳应是客厅，实际 行动.目标=%v", target)
+	}
+	if target == "浴室" {
+		t.Errorf("不能直接返回远端房间——行动一次只走一跳")
+	}
+}
+
+// TestRoutineReturnsHome 验证办完事会回到出发的房间。
+//
+// 「玩完不回家」和「玩要出门」是同一个功能的两半。少了回程，
+// 角色下午去客厅玩之后就一直在客厅待着，卧室空着。
+func TestRoutineReturnsHome(t *testing.T) {
+	rt, err := New(Options{DataDir: t.TempDir(), ScriptsDir: "../../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ent := routineSubject(t, rt)
+	// 关掉作息：只测「回家」这条，不让它按表去做别的事。
+	ent.Set("作息.启用", false)
+
+	// 模拟「从卧室出门到了客厅，事办完了」。
+	moveToRoom(t, rt, ent, "客厅")
+	ent.Set("作息.出门前", "卧室")
+
+	rt.Machine.Tick("")
+
+	if action, _ := ent.Get("行动.当前"); action != "换房间" {
+		t.Fatalf("该往回走了，实际 行动.当前=%v", action)
+	}
+	if target, _ := ent.Get("行动.目标"); target != "卧室" {
+		t.Errorf("该回卧室，实际 行动.目标=%v", target)
+	}
+
+	// 到达后标记要清掉，否则会一直"回家"。
+	if err := ent.Set("位置.场景", "卧室"); err != nil {
+		t.Fatal(err)
+	}
+	ent.Set("行动.当前", "")
+	rt.Machine.Tick("")
+	if left, _ := ent.Get("作息.出门前"); left != "" {
+		t.Errorf("到家后应清掉出门标记，实际 %v", left)
+	}
+}
+
+// TestRoutineDoesNotGoHomeWhileBusy 验证手头有事时不回家。
+func TestRoutineDoesNotGoHomeWhileBusy(t *testing.T) {
+	rt, err := New(Options{DataDir: t.TempDir(), ScriptsDir: "../../scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ent := routineSubject(t, rt)
+	ent.Set("作息.启用", false)
+	moveToRoom(t, rt, ent, "客厅")
+	ent.Set("作息.出门前", "卧室")
+	// 用一个**耗时动作**模拟"忙"。
+	//
+	// 不能设 交互.动作="吃"：那是瞬时动作，同一 tick 里就被 ixEat 结算掉了
+	// （第一版这么写，测试红在"该往回走"——其实是它吃完就该走了，行为正确）。
+	// 行动.当前 才代表"正在进行、别打断"。
+	ent.Set("行动.当前", "进食")
+	ent.Set("行动.阶段", "执行")
+
+	rt.Machine.Tick("")
+
+	if action, _ := ent.Get("行动.当前"); action == "换房间" {
+		t.Errorf("手头有事时不该往回走，实际 行动.当前=%v", action)
+	}
+}
+
+// moveItem 把一件物品挪到指定房间。
+func moveItem(t *testing.T, rt *Runtime, itemID, room string) {
+	t.Helper()
+	item := rt.Store.Get(itemID)
+	if item == nil {
+		t.Skipf("没有物品 %s", itemID)
+	}
+	if err := item.Set("所属场景", room); err != nil {
+		t.Fatalf("移动 %s: %v", itemID, err)
+	}
+	if err := item.Set("持有人", ""); err != nil {
+		t.Fatal(err)
+	}
+}
