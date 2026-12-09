@@ -82,7 +82,11 @@ type Options struct {
 // one store, engine, event system, registry, diagnostics store and state logger.
 type Runtime struct {
 	Config config.Config
-	Store  entity.Store
+	// dataLock 持有数据目录的独占锁，Close 时释放。
+	//
+	// 没有它，两个进程指向同一个 data 目录会静默互相覆盖（见 dataDirLock.go）。
+	dataLock *dataDirLock
+	Store    entity.Store
 	// EmoteSubdir 是表情库在共享文件夹下的子目录（默认 emotes）。
 	EmoteSubdir string
 	// EmotesEnabled 控制是否注册表情工具（需要 embedding 后端）。
@@ -158,8 +162,16 @@ func New(options Options) (*Runtime, error) {
 		return nil, fmt.Errorf("配置无效: %v", err)
 	}
 
+	// 取数据目录独占锁，必须在打开任何库之前。
+	//
+	// 失败就整体返回错误：一个「能启动但会丢数据」的进程比启动不了更糟。
+	dirLock, err := lockDataDir(options.DataDir)
+	if err != nil {
+		return nil, err
+	}
 	global, err := openStore(options)
 	if err != nil {
+		dirLock.Close()
 		return nil, err
 	}
 	// 凭据表只有 sqlite 后端有；JSON 后端为 nil，认证退回配置文件模式。
@@ -383,6 +395,7 @@ func New(options Options) (*Runtime, error) {
 		DataDir:         options.DataDir,
 		ScriptsDir:      options.ScriptsDir,
 		EmoteDir:        resolveEmoteDir(options, domainConfig, options.DataDir),
+		dataLock:        dirLock,
 	}
 	runtime.startNightly(options)
 	return runtime, nil
@@ -392,6 +405,15 @@ func New(options Options) (*Runtime, error) {
 // own the runtime should call it on shutdown; records queued after Close are
 // rejected with an error.
 func (r *Runtime) Close() error {
+	// 锁最后放：直到所有数据都写完了，别的进程才该进来。
+	// defer 顺序上它排最后执行。
+	if r.dataLock != nil {
+		defer func() {
+			if err := r.dataLock.Close(); err != nil {
+				log.Printf("astrbox: 释放数据目录锁失败: %v", err)
+			}
+		}()
+	}
 	r.stopNightly()
 	if err := r.SaveExperts(); err != nil {
 		return err
