@@ -4,6 +4,7 @@
 @定义 生殖内核 {
   "生殖": {
     "周期相位[int,min:0,max:99]": 0,
+    "处女[bool]": false,
     "周期分钟[int,min:0,max:1000000]": 0,
     "周期日[int,min:0,max:59]": 0,
     "受孕窗口[bool]": false,
