@@ -45,9 +45,13 @@ func (r *Registry) validateCompiledTemplates(compiled *compiler.Result, skipType
 		//
 		// 原来是一律拒绝（`!SameParents` 就报错），结果连「给角色基础加一个
 		// 关系内核」都做不到，只能绕过守卫。真正该挡的是丢字段。
+		// 例外：被删掉的那些父模板如果**已经不存在**，那是修复悬空引用，
+		// 不是丢字段——没有字段可丢。典型场景是废弃一个内核（合并 / 删除
+		// 其脚本），父列表里的名字成了悬空条目，留着反而会让组合解析失败。
 		if len(incomingParents) > 0 && len(existingParents) > 0 &&
 			!entity.SameParents(incomingParents, existingParents) &&
-			!isParentExtension(incomingParents, existingParents) {
+			!isParentExtension(incomingParents, existingParents) &&
+			!r.removesOnlyOrphanParents(incomingParents, existingParents) {
 			errs = append(errs, templateApplyError(
 				"模板 '%s' 的父列表只能追加，不能删除或重排: 新 [%s]，已注册 [%s]",
 				typeName, strings.Join(incomingParents, ", "), strings.Join(existingParents, ", ")))
@@ -183,4 +187,65 @@ func isParentExtension(incoming, existing []string) bool {
 		index++
 	}
 	return true
+}
+
+// removesOnlyOrphanParents 报告「被删掉的父模板都是无主的」。
+//
+// 场景：废弃一个内核。删掉它的脚本之后，模板对象可能还留在 store 里
+// （因为别的模板的父列表还引用着它），但**已经没有任何脚本在提供它了**。
+// 这时把它从父列表里去掉是修复悬空引用——没有人会再往实例上补这些字段，
+// 留着只会让组合解析拿不到定义。
+//
+// 判据不能只看「模板对象还在不在」：那正是鸡生蛋——模板还在，恰恰是因为
+// 父列表引用它；要删引用，就得先承认它已经无主。
+//
+// 反过来，父模板仍有提供者（比如 代谢内核 有 metabolismModel.neko）时，
+// 删掉它会让实例真的丢字段，必须拒绝。
+func (r *Registry) removesOnlyOrphanParents(incoming, existing []string) bool {
+	keep := map[string]bool{}
+	for _, name := range incoming {
+		keep[name] = true
+	}
+	dropped := 0
+	for _, name := range existing {
+		if keep[name] {
+			continue
+		}
+		dropped++
+		if r.templateHasProvider(name) {
+			return false // 还有脚本在提供它，删了会丢字段
+		}
+	}
+	return dropped > 0
+}
+
+// templateHasProvider 报告是否还有**活着的**脚本声明这个模板。
+//
+// 「活着」= 注册表里有条目 **且** 它的源文件还在。
+//
+// 只看 entries 会死锁：删掉内核的源文件之后，条目还在注册表里（Remove
+// 因为「有模板依赖它」而拒绝），于是这里仍认为有人在提供它，父列表就永远
+// 删不掉，模板也永远释放不掉。而源文件已经没了，那条目本身就是待清理的。
+//
+// 所以判据要落到「源文件在不在」——注册表是派生索引，源文件才是真值。
+func (r *Registry) templateHasProvider(typeName string) bool {
+	r.sourcesMu.RLock()
+	sources := make(map[string]bool, len(r.sources))
+	for key := range r.sources {
+		sources[key] = true
+	}
+	r.sourcesMu.RUnlock()
+	_ = sources
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key, entry := range r.entries {
+		if _, ok := entry.Templates[typeName]; !ok {
+			continue
+		}
+		if sources[key] {
+			return true
+		}
+	}
+	return false
 }

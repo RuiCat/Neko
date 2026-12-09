@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -259,7 +260,23 @@ func New(options Options) (*Runtime, error) {
 				len(seeded.Replayed), len(seeded.Failed))
 		}
 	}
+	// 清理孤儿条目：注册表里有、磁盘上没有的脚本。
+	//
+	// 必须在重放之前：重放会为这些条目报 script.replay.skipped（源文件缺失），
+	// 而那是个 ERROR 级诊断——一次内核合并之后每次启动都挂着几条，
+	// 而且永远不会自愈（引导只处理反方向）。注册表是派生索引，
+	// 源文件才是真值，所以直接删条目。
+	if pruned := reg.PruneMissingSources(); len(pruned) > 0 {
+		log.Printf("astrbox: 清理了 %d 个源文件已缺失的注册表条目: %v", len(pruned), pruned)
+	}
 	replay := reg.ReplayAll()
+	// 旧日程数据检查：日程内核已合并进作息内核（docs/schedule-merge-plan.md）。
+	//
+	// 不自动迁移：两边「应做」的用词不同（日程可能写「学习」，作息写「玩」），
+	// 自动迁移等于替人猜一个答案，猜错的表现是「角色作息莫名变了」，
+	// 比报个警告难查得多。
+	warnLegacyScheduleData(store, diagStore)
+
 	// 模板对齐：把内核新增的字段补到老实例身上。
 	//
 	// 必须在重放之后：重放会把最新模板装进 store，对齐才有依据。
@@ -617,4 +634,29 @@ func resolveRoleID(store entity.Store, name string) string {
 		}
 	}
 	return found
+}
+
+// warnLegacyScheduleData 给「身上还留着旧日程数据」的实体一条诊断。
+//
+// 日程内核已经合并进作息内核，旧字段仍在模板里（不删，避免碰到读取方），
+// 但没人再读它。留着数据的角色会以为「我配了日程」，实际生效的是作息表。
+func warnLegacyScheduleData(store entity.Store, diag diagnostics.StoreAPI) {
+	if store == nil || diag == nil {
+		return
+	}
+	for _, ent := range store.ListAll() {
+		raw := ent.GetOrNone("日程.条目")
+		items, ok := raw.([]any)
+		if !ok || len(items) == 0 {
+			continue
+		}
+		diag.Add(diagnostics.Record{
+			Code:     "schedule.legacy.data",
+			Severity: diagnostics.SEVERITY_WARNING,
+			Source:   "rule-lint",
+			Script:   ent.ID,
+			Message:  "该实体还留着 " + strconv.Itoa(len(items)) + " 条旧日程数据（日程.条目），但日程内核已合并进作息内核，这些数据不再生效",
+			Hint:     "确认要保留哪一套后，把条目搬进 作息.表（字段名一致：时段/应做），再清空 日程.条目",
+		})
+	}
 }
