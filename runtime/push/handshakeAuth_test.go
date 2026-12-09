@@ -15,8 +15,22 @@ package push
 
 import (
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
+
+	"github.com/RuiCat/Neko/store/sqlite"
 )
+
+// newTestKeyStore 建一个临时凭据库（测试用，落盘在 t.TempDir）。
+func newTestKeyStore(t *testing.T) *sqlite.Store {
+	t.Helper()
+	store, err := sqlite.Open(filepath.Join(t.TempDir(), "keys.db"))
+	if err != nil {
+		t.Fatalf("打开凭据库失败: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
 
 // TestHandshakeRejectsWhenNoCredentialsConfigured 验证「什么都没配」等于拒绝。
 //
@@ -78,5 +92,72 @@ func TestHandshakeNeverTrustsQueryPartition(t *testing.T) {
 	handshake := p.handshake("", req)
 	if _, err := handshake.Authorize(req); err == nil {
 		t.Error("无凭据时 query 里的 partition 不该换来订阅权")
+	}
+}
+
+// TestHandshakeMultiEntityKey 是一把凭据绑多个实体的核心断言：
+// 握手返回整组分区，指定其中一个子集也可以，集合外仍然被拒。
+func TestHandshakeMultiEntityKey(t *testing.T) {
+	keys := newTestKeyStore(t)
+	const token = "nk_multi_entity_token"
+	if _, err := keys.AddAPIKey(sqlite.APIKey{
+		Name: "multi", Entity: "角色:猫猫", Entities: []string{"角色:梦梦"},
+		Enabled: true,
+	}, token); err != nil {
+		t.Fatalf("建凭据失败: %v", err)
+	}
+
+	p := &Pusher{keys: keys}
+
+	// 不指定分区：拿到整组。
+	req := httptest.NewRequest("GET", "/ws", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	got, err := p.handshake("", req).Authorize(req)
+	if err != nil {
+		t.Fatalf("多实体凭据应能连: %v", err)
+	}
+	if len(got) != 2 || got[0] != "角色:猫猫" || got[1] != "角色:梦梦" {
+		t.Fatalf("应返回两个分区（主实体在前），实际 %v", got)
+	}
+
+	// 指定其中一个：只订那个。
+	req = httptest.NewRequest("GET", "/ws?partition=角色:梦梦", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	got, err = p.handshake("", req).Authorize(req)
+	if err != nil || len(got) != 1 || got[0] != "角色:梦梦" {
+		t.Fatalf("应能只订绑定集合里的一个，实际 %v err=%v", got, err)
+	}
+
+	// 集合外：拒绝。
+	req = httptest.NewRequest("GET", "/ws?partition=角色:路人", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	if _, err := p.handshake("", req).Authorize(req); err == nil {
+		t.Fatal("绑定集合外的分区必须拒绝")
+	}
+
+	// 非 admin 要聚合分区：拒绝。
+	req = httptest.NewRequest("GET", "/ws?partition=*", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	if _, err := p.handshake("", req).Authorize(req); err == nil {
+		t.Fatal("非 admin 不该能订聚合分区")
+	}
+}
+
+// TestHandshakeAdminCanAggregate 验证 admin 仍可订聚合分区。
+func TestHandshakeAdminCanAggregate(t *testing.T) {
+	keys := newTestKeyStore(t)
+	const token = "nk_admin_token"
+	if _, err := keys.AddAPIKey(sqlite.APIKey{
+		Name: "admin", Entity: "角色:猫猫", Admin: true, Enabled: true,
+	}, token); err != nil {
+		t.Fatalf("建凭据失败: %v", err)
+	}
+
+	p := &Pusher{keys: keys}
+	req := httptest.NewRequest("GET", "/ws?partition=*", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	got, err := p.handshake("", req).Authorize(req)
+	if err != nil || len(got) != 1 || got[0] != "*" {
+		t.Fatalf("admin 应能订聚合分区，实际 %v err=%v", got, err)
 	}
 }

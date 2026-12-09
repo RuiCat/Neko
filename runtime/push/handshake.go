@@ -35,7 +35,8 @@ func TokenFromRequest(r *http.Request, prefix string) (token, protocol string) {
 //
 // 分区（订阅谁）**只由凭据决定**：
 //
-//	凭据库模式  分区 = 该凭据绑定的实体；admin 还可以订阅聚合分区 "*"
+//	凭据库模式  分区 = 该凭据绑定的**全部**实体（主实体 + entities）；
+//	            指定 "*" 聚合分区需要 admin
 //	静态 token  分区 = query 里的 partition/entity（monitor 面板专用）
 //
 // 早先这里还会读 X-Neko-Entity 头，那等于让客户端自己选订阅谁——
@@ -54,9 +55,9 @@ func (p *Pusher) handshake(staticToken string, r *http.Request) nekows.Handshake
 		Topics:         topics,
 		Mode:           mode,
 		Subprotocol:    protocol,
-		Authorize: func(*http.Request) (string, error) {
+		Authorize: func(*http.Request) ([]string, error) {
 			if p.keys != nil {
-				return p.partitionFromKey(given, wanted)
+				return p.partitionsFromKey(given, wanted)
 			}
 			// ── 静态 token 模式（monitor 面板） ──
 			//
@@ -71,52 +72,79 @@ func (p *Pusher) handshake(staticToken string, r *http.Request) nekows.Handshake
 			// 本机调试要匿名连接的话，显式传一个 token（哪怕是空实现）：
 			// 显式配置的东西才代表意图。
 			if staticToken == "" {
-				return "", fmt.Errorf("WS 端点未配置凭据（既无凭据库也无静态 token），拒绝连接")
+				return nil, fmt.Errorf("WS 端点未配置凭据（既无凭据库也无静态 token），拒绝连接")
 			}
 			if given != staticToken {
-				return "", fmt.Errorf("token 不匹配")
+				return nil, fmt.Errorf("token 不匹配")
 			}
+			// 静态 token 模式是「整机看板」：默认聚合分区。
 			if wanted == "" {
-				return PartitionAll, nil
+				return []string{PartitionAll}, nil
 			}
-			return wanted, nil
+			return []string{wanted}, nil
 		},
 	}
 }
 
-// partitionFromKey 用凭据决定可订阅的分区。
+// partitionsFromKey 用凭据决定可订阅的**分区集合**。
 //
-// admin 可以订阅聚合分区（面板要总览所有实体）；普通凭据只能订阅自己的实体。
-// 这样「订阅别人的分区」在握手阶段就被拒，不依赖后续的 PartitionPolicy 兜底。
-func (p *Pusher) partitionFromKey(token, wanted string) (string, error) {
+// 一把凭据可以绑多个实体（api_key.entities）：绑定列表里的每一个都是它
+// 能看的分区。返回 nil 报错表示这条连接一个分区都拿不到。
+//
+// 三条规则：
+//   - 没指定 wanted：绑了几个就给几个；一个都没绑的角色化凭据直接拒
+//     （不能退回聚合分区——那等于「没绑 = 看全部」）。
+//   - wanted == "*"：要聚合分区，必须 admin。
+//   - wanted 是具体分区：必须是该凭据绑定集合里的一个。
+func (p *Pusher) partitionsFromKey(token, wanted string) ([]string, error) {
 	if strings.TrimSpace(token) == "" {
-		return "", fmt.Errorf("缺少凭据")
+		return nil, fmt.Errorf("缺少凭据")
 	}
 	record, err := p.keys.LookupAPIKey(token)
 	if err != nil {
-		return "", fmt.Errorf("凭据不存在")
+		return nil, fmt.Errorf("凭据不存在")
 	}
 	if !record.Enabled {
-		return "", fmt.Errorf("凭据已停用")
+		return nil, fmt.Errorf("凭据已停用")
 	}
-	own := strings.TrimSpace(record.Entity)
-	if wanted == "" {
-		// 没指定：绑定了实体就订自己，没绑定就用聚合分区。
-		if own != "" {
-			return own, nil
+	bound := boundPartitions(record.Entity, record.Entities)
+	if len(bound) == 0 {
+		// 没绑实体的凭据只配看聚合分区，而聚合要 admin。
+		if wanted == PartitionAll && record.Admin {
+			return []string{PartitionAll}, nil
 		}
-		return PartitionAll, nil
+		return nil, fmt.Errorf("这把凭据没有绑定实体，无法订阅角色分区")
 	}
-	if wanted == own {
-		return own, nil
+	if wanted == "" {
+		return bound, nil
 	}
 	if wanted == PartitionAll {
 		if !record.Admin {
-			return "", fmt.Errorf("订阅聚合分区需要管理权")
+			return nil, fmt.Errorf("订阅聚合分区需要管理权")
 		}
-		return PartitionAll, nil
+		return []string{PartitionAll}, nil
 	}
-	return "", fmt.Errorf("无权订阅分区 %q（这把凭据绑定的是 %q）", wanted, own)
+	for _, name := range bound {
+		if name == wanted {
+			return []string{wanted}, nil
+		}
+	}
+	return nil, fmt.Errorf("无权订阅分区 %q（这把凭据绑定的是 %s）", wanted, strings.Join(bound, "、"))
+}
+
+// boundPartitions 合并主实体与附加实体，去重保序。
+func boundPartitions(primary string, extra []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(extra)+1)
+	for _, name := range append([]string{primary}, extra...) {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	return out
 }
 
 // splitTopics 解析逗号分隔的 topic 列表；空串返回 nil（全收）。

@@ -12,7 +12,6 @@ import (
 type Hub struct {
 	mu         sync.RWMutex
 	provider   Provider
-	policy     PartitionPolicy
 	helloExtra map[string]any
 	version    string
 	partitions map[string]*partition
@@ -33,24 +32,6 @@ func NewHub(provider Provider, version string) *Hub {
 		version:    version,
 		partitions: map[string]*partition{},
 	}
-}
-
-// SetPolicy 安装分区订阅策略。nil 表示不限制（单机面板模式）。
-func (h *Hub) SetPolicy(policy PartitionPolicy) {
-	h.mu.Lock()
-	h.policy = policy
-	h.mu.Unlock()
-}
-
-// allow 用当前策略判定一次订阅。调用方自己要保证 principal 正确。
-func (h *Hub) allow(principal, target string) error {
-	h.mu.RLock()
-	policy := h.policy
-	h.mu.RUnlock()
-	if policy == nil {
-		return nil
-	}
-	return policy.Allow(principal, target)
 }
 
 // SetProvider 替换快照来源（业务在装配后期才拿到 store 时用）。
@@ -95,21 +76,28 @@ func (h *Hub) Partitions() []string {
 	return out
 }
 
-// attach 把一个连接挂到分区并（按模式）排队初始帧。
+// attach 把一个连接挂到一个分区，并（按模式）排队该分区的初始帧。
 //
-// 持分区锁调用 sendInitial，保证「快照先于任何增量」——否则并发发布
+// 持分区锁调用 sendSnapshotFor，保证「快照先于任何增量」——否则并发发布
 // 可能让增量抢在快照前面，客户端就永远缺那一段。
+//
+// 一条连接可以挂多个分区（多实体凭据）：每个分区各发自己那份快照，
+// hello 只由连接自己发一次（见 Client.Run）。
 func (h *Hub) attach(client *Client, name string) {
 	state := h.partition(name)
 	state.mu.Lock()
 	state.clients[client] = struct{}{}
-	client.setPartition(name)
-	client.sendInitial(state)
+	client.addPart(name)
+	client.sendSnapshotFor(state, name)
 	state.mu.Unlock()
 }
 
-// detach 把连接从分区摘掉。
+// detach 把连接从一个分区摘掉（并更新连接自己的订阅集合）。
+//
+// 两处都要改：只删 hub 侧会让客户端以为还在订，之后再 subscribe 同一分区
+// 就不会重新 attach，帧永远不来。
 func (h *Hub) detach(client *Client, name string) {
+	client.removePart(name)
 	state := h.lookup(name)
 	if state == nil {
 		return
@@ -171,7 +159,7 @@ func (h *Hub) PublishTyped(partitionName, topic string, event TypedEvent) {
 
 	for _, client := range clients {
 		if client.wantsTopic(topic) {
-			client.push(typedFrame(0, event))
+			client.push(typedFrame(0, partitionName, event))
 		}
 	}
 }

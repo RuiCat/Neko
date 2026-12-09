@@ -54,8 +54,8 @@ func New(runtime *bootstrap.Runtime, mcp *mcpserver.Server, opts Options) *Pushe
 		latestTick: p.LatestTickPayload,
 	}, opts.Version)
 	p.hub.SetHelloExtra(map[string]any{"readOnly": opts.ReadOnly})
-	// 推送侧同样受连接绑定约束：订阅别人的分区要被拒。
-	p.hub.SetPolicy(nekows.PartitionPolicyFunc(partitionPolicy(runtime)))
+	// 推送侧的授权不走 hub：允许集合由握手（partitionsFromKey）给出，
+	// 跟着连接走。这样「握手放行、订阅时又被 policy 拒」的不一致从根上消失。
 	return p
 }
 

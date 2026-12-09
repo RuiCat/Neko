@@ -61,8 +61,12 @@ func (m SubscribeMode) wantsDelta() bool { return m == ModeDelta || m == ModeBot
 type SubscribeRequest struct {
 	// Type 是 ClientSubscribe / ClientUnsubscribe / ClientPing。
 	Type string `json:"type"`
-	// Partition 是分区名（业务侧给的名字，通常是实体 id）。
+	// Partition 是单个分区名（业务侧给的名字，通常是实体 id）。
+	// 与 Partitions 二选一即可；两个都给时合并。
 	Partition string `json:"partition"`
+	// Partitions 是一次订阅的目标分区集合（多实体凭据用）。
+	// 语义是「换成这一组」而不是「追加」：客户端每次给全集，服务端不猜。
+	Partitions []string `json:"partitions,omitempty"`
 	// Mode 是 snapshot / delta / both。
 	Mode SubscribeMode `json:"mode,omitempty"`
 	// Topics 是订阅的 topic 列表（空表示全收）。
@@ -72,10 +76,22 @@ type SubscribeRequest struct {
 }
 
 // helloFrame 报告连接身份。extra 让业务补充自己的字段（如 readOnly）。
-func helloFrame(seq uint64, version string, extra map[string]any, now time.Time) map[string]any {
+//
+// partitions 是这条连接**被允许订阅的全部分区**：客户端据此在第一次快照之前
+// 就知道「我有几个角色可看」，不必等下一条帧才把切换条画出来。
+// nil（不限）时不带这个字段——空数组会被误读成「一个都没有」。
+func helloFrame(seq uint64, version string, extra map[string]any, principal string, partitions []string, now time.Time) map[string]any {
 	frame := map[string]any{
 		"type": FrameHello, "seq": seq, "version": version,
 		"serverTime": now.UTC().Format(time.RFC3339Nano),
+	}
+	if len(partitions) > 0 {
+		frame["partitions"] = partitions
+		primary := principal
+		if primary == "" {
+			primary = partitions[0]
+		}
+		frame["partition"] = primary
 	}
 	for key, value := range extra {
 		frame[key] = value
@@ -118,8 +134,11 @@ func errorFrame(seq uint64, code, message string) map[string]any {
 }
 
 // typedFrame 把 TypedEvent 渲染成一帧。
-func typedFrame(seq uint64, event TypedEvent) map[string]any {
-	frame := map[string]any{"type": event.Type, "seq": seq}
+//
+// partition 一定要带上：一条连接可能同时订阅多个分区，客户端要靠它区分
+// 「这帧是猫猫的还是梦梦的」，否则多个角色的数字会混在一起。
+func typedFrame(seq uint64, partition string, event TypedEvent) map[string]any {
+	frame := map[string]any{"type": event.Type, "seq": seq, "partition": partition}
 	for key, value := range event.Fields {
 		frame[key] = value
 	}
