@@ -170,6 +170,13 @@ func (e *Entity) Set(path string, value any) error {
 		oldValue = current
 	}
 	e.mu.Lock()
+	// Data 可能是 nil：类型链解析失败时（模板缺失）Store 会建一个只带
+	// ID/Type 的空实体（见 store/sqlite 的 loadEntitiesLocked），那里面
+	// Data 是零值。此时往 nil map 写会 panic，而调用方只是想恢复已存的
+	// 字段——一个实体丢模板不该让整个进程起不来。
+	if e.Data == nil {
+		e.Data = map[string]any{}
+	}
 	current := e.Data
 	for _, key := range parts[:len(parts)-1] {
 		child, ok := current[key].(map[string]any)
