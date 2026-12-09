@@ -65,12 +65,51 @@ func (d *DB) migrate() error {
 			return fmt.Errorf("sqlite: 迁移失败: %w", err)
 		}
 	}
+	// 老库补列：CREATE TABLE IF NOT EXISTS 不会给已存在的表加字段，
+	// 所以新增列必须单独补一次（幂等：列已存在就跳过）。
+	if err := ensureColumn(d.sql, "api_key", "entities", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
+	}
 	if _, err := d.sql.Exec(
 		`INSERT INTO meta(key, value) VALUES('schema_version', ?)
 		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
 		fmt.Sprint(schemaVersion),
 	); err != nil {
 		return fmt.Errorf("sqlite: 写版本号失败: %w", err)
+	}
+	return nil
+}
+
+// ensureColumn 给已存在的表补一列（已存在则跳过）。
+//
+// SQLite 没有 ADD COLUMN IF NOT EXISTS，只能先查 pragma。
+func ensureColumn(db *sql.DB, table, column, decl string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return fmt.Errorf("sqlite: 读表结构失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			ctype   string
+			notNull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if _, err := db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + decl); err != nil {
+		return fmt.Errorf("sqlite: 补列 %s.%s 失败: %w", table, column, err)
 	}
 	return nil
 }

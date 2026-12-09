@@ -48,6 +48,7 @@ var migrations = []string{
 		hash       TEXT NOT NULL UNIQUE,
 		prefix     TEXT NOT NULL DEFAULT '',
 		entity     TEXT NOT NULL DEFAULT '',
+		entities   TEXT NOT NULL DEFAULT '[]',
 		scopes     TEXT NOT NULL DEFAULT '[]',
 		tools      TEXT NOT NULL DEFAULT '[]',
 		admin      INTEGER NOT NULL DEFAULT 0,

@@ -299,11 +299,12 @@ func headerResolver(keys KeyLookup) nekomcp.Resolver {
 		// 记一次使用（不影响请求）。
 		go keys.TouchAPIKey(record.ID)
 		return nekomcp.Principal{
-			Peer:   firstNonEmpty(record.Name, record.Entity, record.ID),
-			Entity: record.Entity,
-			Scopes: record.Scopes,
-			Tools:  record.Tools,
-			Admin:  record.Admin,
+			Peer:     firstNonEmpty(record.Name, record.Entity, record.ID),
+			Entity:   record.Entity,
+			Entities: record.Entities,
+			Scopes:   record.Scopes,
+			Tools:    record.Tools,
+			Admin:    record.Admin,
 		}, nil
 	})
 }

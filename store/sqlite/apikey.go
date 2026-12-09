@@ -28,10 +28,14 @@ var ErrNoSuchKey = errors.New("凭据不存在")
 
 // APIKey 是一条凭据记录。
 type APIKey struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Prefix    string    `json:"prefix"`
-	Entity    string    `json:"entity,omitempty"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
+	Entity string `json:"entity,omitempty"`
+	// Entities 是额外的绑定实体。一把凭据可以同时看多个角色
+	// （ws 推送会把这些分区全订上）；Entity 是主实体，保持单选以兼容
+	// MCP 侧「一个连接一个库」的语义。
+	Entities  []string  `json:"entities,omitempty"`
 	Scopes    []string  `json:"scopes,omitempty"`
 	Tools     []string  `json:"tools,omitempty"`
 	Admin     bool      `json:"admin"`
@@ -43,6 +47,18 @@ type APIKey struct {
 
 	// hashValue 是入库的哈希：只在同包内用于二次校验，不进 JSON。
 	hashValue secretHash
+}
+
+// entitiesJSON 把附加实体序列化成入库文本（nil 存空数组）。
+func entitiesJSON(names []string) []byte {
+	if len(names) == 0 {
+		return []byte("[]")
+	}
+	raw, err := json.Marshal(names)
+	if err != nil {
+		return []byte("[]")
+	}
+	return raw
 }
 
 // HashToken 把明文凭据变成入库的哈希。
@@ -89,9 +105,9 @@ func (s *Store) AddAPIKey(key APIKey, token string) (APIKey, error) {
 		return APIKey{}, err
 	}
 	_, err = s.db.sql.Exec(`INSERT INTO api_key
-		(id, name, hash, prefix, entity, scopes, tools, admin, enabled, note, created_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		key.ID, key.Name, hash, key.Prefix, key.Entity,
+		(id, name, hash, prefix, entity, entities, scopes, tools, admin, enabled, note, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		key.ID, key.Name, hash, key.Prefix, key.Entity, string(entitiesJSON(key.Entities)),
 		string(scopes), string(tools), boolInt(key.Admin), boolInt(key.Enabled),
 		key.Note, key.CreatedAt.Unix())
 	if err != nil {
@@ -110,7 +126,7 @@ func (s *Store) LookupAPIKey(token string) (APIKey, error) {
 		return APIKey{}, ErrNoSuchKey
 	}
 	want := HashToken(token)
-	row := s.db.sql.QueryRow(`SELECT id, name, hash, prefix, entity, scopes, tools,
+	row := s.db.sql.QueryRow(`SELECT id, name, hash, prefix, entity, entities, scopes, tools,
 		admin, enabled, note, created_at, last_used, uses
 		FROM api_key WHERE hash = ?`, want)
 	key, err := scanAPIKey(row)
@@ -129,7 +145,7 @@ func (s *Store) LookupAPIKey(token string) (APIKey, error) {
 
 // ListAPIKeys 列出全部凭据（不含哈希）。
 func (s *Store) ListAPIKeys() ([]APIKey, error) {
-	rows, err := s.db.sql.Query(`SELECT id, name, hash, prefix, entity, scopes, tools,
+	rows, err := s.db.sql.Query(`SELECT id, name, hash, prefix, entity, entities, scopes, tools,
 		admin, enabled, note, created_at, last_used, uses
 		FROM api_key`)
 	if err != nil {
@@ -159,6 +175,11 @@ func (s *Store) UpdateAPIKey(id string, patch APIKeyPatch) (APIKey, error) {
 	if patch.Name != nil {
 		current.Name = *patch.Name
 		sets, args = append(sets, "name = ?"), append(args, current.Name)
+	}
+	if patch.Entities != nil {
+		current.Entities = *patch.Entities
+		sets = append(sets, "entities = ?")
+		args = append(args, string(entitiesJSON(current.Entities)))
 	}
 	if patch.Entity != nil {
 		current.Entity = *patch.Entity
@@ -204,18 +225,19 @@ func (s *Store) UpdateAPIKey(id string, patch APIKeyPatch) (APIKey, error) {
 
 // APIKeyPatch 是一次更新。nil 表示「不改这个字段」。
 type APIKeyPatch struct {
-	Name    *string
-	Entity  *string
-	Scopes  *[]string
-	Tools   *[]string
-	Admin   *bool
-	Enabled *bool
-	Note    *string
+	Name     *string
+	Entity   *string
+	Entities *[]string
+	Scopes   *[]string
+	Tools    *[]string
+	Admin    *bool
+	Enabled  *bool
+	Note     *string
 }
 
 // GetAPIKey 按 id 取一条。
 func (s *Store) GetAPIKey(id string) (APIKey, error) {
-	row := s.db.sql.QueryRow(`SELECT id, name, hash, prefix, entity, scopes, tools,
+	row := s.db.sql.QueryRow(`SELECT id, name, hash, prefix, entity, entities, scopes, tools,
 		admin, enabled, note, created_at, last_used, uses
 		FROM api_key WHERE id = ?`, id)
 	key, err := scanAPIKey(row)
@@ -270,18 +292,22 @@ type secretHash string
 // scanAPIKey 把一行读成 APIKey。
 func scanAPIKey(row rowScanner) (APIKey, error) {
 	var (
-		key       APIKey
-		hash      string
-		scopesRaw string
-		toolsRaw  string
-		admin     int
-		enabled   int
-		created   int64
-		lastUsed  int64
+		key         APIKey
+		hash        string
+		scopesRaw   string
+		entitiesRaw string
+		toolsRaw    string
+		admin       int
+		enabled     int
+		created     int64
+		lastUsed    int64
 	)
 	if err := row.Scan(&key.ID, &key.Name, &hash, &key.Prefix, &key.Entity,
-		&scopesRaw, &toolsRaw, &admin, &enabled, &key.Note, &created, &lastUsed, &key.Uses); err != nil {
+		&entitiesRaw, &scopesRaw, &toolsRaw, &admin, &enabled, &key.Note, &created, &lastUsed, &key.Uses); err != nil {
 		return APIKey{}, err
+	}
+	if entitiesRaw != "" {
+		_ = json.Unmarshal([]byte(entitiesRaw), &key.Entities)
 	}
 	if scopesRaw != "" {
 		_ = json.Unmarshal([]byte(scopesRaw), &key.Scopes)

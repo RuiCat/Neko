@@ -50,12 +50,13 @@ func newToken() (string, error) {
 
 // keyCreateArgs 是 key_create 的参数。
 type keyCreateArgs struct {
-	Name   string   `json:"name" jsonschema:"这条凭据的名字（列表里显示）"`
-	Entity string   `json:"entity,omitempty" jsonschema:"绑定的实体 id；留空表示该凭据不绑定实体"`
-	Scopes []string `json:"scopes,omitempty" jsonschema:"允许的工具组（engine/script/persona/pipeline/host/workspace）；留空表示全部"`
-	Tools  []string `json:"tools,omitempty" jsonschema:"精确的工具白名单；留空表示不额外限制"`
-	Admin  bool     `json:"admin,omitempty" jsonschema:"true 表示这把凭据能管理其他凭据"`
-	Note   string   `json:"note,omitempty" jsonschema:"备注"`
+	Name     string   `json:"name" jsonschema:"这条凭据的名字（列表里显示）"`
+	Entity   string   `json:"entity,omitempty" jsonschema:"主实体 id；留空表示该凭据不绑定实体"`
+	Entities []string `json:"entities,omitempty" jsonschema:"额外绑定的实体 id 列表（看板同时看多个角色时用）；MCP 工具的默认作用域仍是 entity"`
+	Scopes   []string `json:"scopes,omitempty" jsonschema:"允许的工具组（engine/script/persona/pipeline/host/workspace）；留空表示全部"`
+	Tools    []string `json:"tools,omitempty" jsonschema:"精确的工具白名单；留空表示不额外限制"`
+	Admin    bool     `json:"admin,omitempty" jsonschema:"true 表示这把凭据能管理其他凭据"`
+	Note     string   `json:"note,omitempty" jsonschema:"备注"`
 }
 
 func (s *Server) addKeyCreate(server *sdk.Server) {
@@ -78,7 +79,8 @@ func (s *Server) addKeyCreate(server *sdk.Server) {
 		}
 		record, err := keys.AddAPIKey(sqlite.APIKey{
 			Name: strings.TrimSpace(args.Name), Entity: strings.TrimSpace(args.Entity),
-			Scopes: args.Scopes, Tools: args.Tools, Admin: args.Admin,
+			Entities: normalizeEntities(args.Entities),
+			Scopes:   args.Scopes, Tools: args.Tools, Admin: args.Admin,
 			Enabled: true, Note: args.Note,
 		}, token)
 		if err != nil {
@@ -86,7 +88,8 @@ func (s *Server) addKeyCreate(server *sdk.Server) {
 		}
 		return jsonResult(map[string]any{
 			"id": record.ID, "name": record.Name, "entity": record.Entity,
-			"scopes": record.Scopes, "tools": record.Tools, "admin": record.Admin,
+			"entities": record.Entities,
+			"scopes":   record.Scopes, "tools": record.Tools, "admin": record.Admin,
 			"prefix": record.Prefix,
 			// 明文只在这里出现一次
 			"token": token,
@@ -225,7 +228,8 @@ func (s *Server) addKeyRotate(server *sdk.Server) {
 		}
 		return jsonResult(map[string]any{
 			"id": record.ID, "name": record.Name, "entity": record.Entity,
-			"scopes": record.Scopes, "tools": record.Tools, "admin": record.Admin,
+			"entities": record.Entities,
+			"scopes":   record.Scopes, "tools": record.Tools, "admin": record.Admin,
 			"prefix": record.Prefix, "token": token,
 			"警告": "旧明文已失效；这是新明文唯一一次显示",
 		})
@@ -253,4 +257,22 @@ func (s *Server) ensureAnotherAdmin(keys *sqlite.Store, targetID string) error {
 			"先给别的凭据开 admin，再来动它")
 	}
 	return nil
+}
+
+// normalizeEntities 规整附加实体列表：去空白、去重、去掉与主实体重复的项。
+//
+// 主实体单独存在 `entity` 列里（MCP 默认作用域要用），附加列表只放「额外的」，
+// 两处都写同一个 id 会让列表里出现重复行。
+func normalizeEntities(names []string) []string {
+	out := make([]string, 0, len(names))
+	seen := map[string]bool{}
+	for _, name := range names {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	return out
 }

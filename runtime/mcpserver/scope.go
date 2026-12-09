@@ -56,7 +56,8 @@ func (s *Server) checkEntityAccess(ctx context.Context, entityID string) error {
 	if !ok || !principal.HasEntity() {
 		return nil
 	}
-	if entityID == "" || entityID == principal.Entity {
+	if entityID == "" || principal.Binds(entityID) {
+		// 一把凭据可以绑多个角色（entities），它们都算「自己的」。
 		return nil
 	}
 	if s.router == nil {
