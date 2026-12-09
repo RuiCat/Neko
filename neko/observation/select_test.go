@@ -4,6 +4,7 @@ package observation
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -202,5 +203,75 @@ func TestStateCapsEntriesAndReportsTruncation(t *testing.T) {
 	entries, _, truncated := State(bus, "entity:猫", policy)
 	if len(entries) != 3 || !truncated {
 		t.Fatalf("应按预算截断到 3 条：%d/%v", len(entries), truncated)
+	}
+}
+
+// 路径过滤：只返回被要求的路径，且不计入 dropped。
+//
+// 这条是「只看我关心的字段」的落地点：不过滤时预算会被一 tick 几十条
+// 行为/器官噪声占满，体力这类字段根本挤不进前 12 条（实测）。
+func TestSelectPathsFilter(t *testing.T) {
+	bus := NewBus()
+	bus.Append(Event{Scope: "entity:猫", Path: "行为.强度", From: 1, To: 2})
+	bus.Append(Event{Scope: "entity:猫", Path: "角色状态.体力", From: 100, To: 92})
+	bus.Append(Event{Scope: "entity:猫", Path: "行为.经验", From: 6, To: 7})
+	bus.Append(Event{Scope: "entity:猫", Path: "角色状态.情绪", From: "平静", To: "开心"})
+
+	all := Select(bus, "entity:猫", 0, 0, testPolicy())
+	if len(all.Events) != 4 {
+		t.Fatalf("不过滤应有 4 条，实际 %d", len(all.Events))
+	}
+
+	filtered := SelectWith(bus, "entity:猫", SelectOptions{Paths: []string{"角色状态"}}, testPolicy())
+	if len(filtered.Events) != 2 {
+		t.Fatalf("只应返回 2 条角色状态，实际 %d: %+v", len(filtered.Events), filtered.Events)
+	}
+	for _, event := range filtered.Events {
+		if !strings.HasPrefix(event.Path, "角色状态.") {
+			t.Fatalf("混进了不该有的路径: %s", event.Path)
+		}
+	}
+	// 被过滤的不是「被丢弃」：dropped 只统计策略丢的。
+	if filtered.Dropped != all.Dropped {
+		t.Fatalf("过滤不该增加 dropped（%d vs %d）", filtered.Dropped, all.Dropped)
+	}
+}
+
+// 点号边界：传「角色状态」不该命中「角色状态X」这种同前缀的别的字段。
+func TestMatchPathBoundary(t *testing.T) {
+	cases := []struct {
+		path   string
+		filter []string
+		want   bool
+	}{
+		{"角色状态.体力", []string{"角色状态"}, true},
+		{"角色状态", []string{"角色状态"}, true},
+		{"角色状态X.体力", []string{"角色状态"}, false},
+		{"任意.路径", nil, true},
+		{"行为.强度", []string{"角色状态"}, false},
+	}
+	for _, c := range cases {
+		if got := MatchPath(c.path, c.filter); got != c.want {
+			t.Errorf("MatchPath(%q, %v) = %v, want %v", c.path, c.filter, got, c.want)
+		}
+	}
+}
+
+// 显式 limit 可以超过策略预算：调用方明确要更多时就该给。
+func TestSelectLimitOverridesBudget(t *testing.T) {
+	bus := NewBus()
+	// 六条不同路径（同路径会被合并窗口吃掉）。
+	for i := 0; i < 6; i++ {
+		bus.Append(Event{Scope: "entity:猫", Path: fmt.Sprintf("状态.字段%d", i), From: i, To: i + 1})
+	}
+	policy := testPolicy() // MaxItems = 4
+
+	capped := Select(bus, "entity:猫", 0, 0, policy)
+	if len(capped.Events) != 4 {
+		t.Fatalf("默认应受预算限制到 4 条，实际 %d", len(capped.Events))
+	}
+	wider := SelectWith(bus, "entity:猫", SelectOptions{Limit: 6}, policy)
+	if len(wider.Events) != 6 {
+		t.Fatalf("显式 limit=6 应覆盖预算，实际 %d", len(wider.Events))
 	}
 }

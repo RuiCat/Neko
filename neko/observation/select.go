@@ -6,6 +6,7 @@ package observation
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -29,10 +30,49 @@ type StateEntry struct {
 	At    string `json:"at"`
 }
 
+// SelectOptions tunes one selection.
+type SelectOptions struct {
+	// Since 是游标：只取 seq 大于它的事件。0 表示从头（受环形缓冲长度限制）。
+	Since int64
+	// Limit 是本次最多返回多少条。0 表示用策略预算（BudgetOf().MaxItems）。
+	//
+	// 显式给大于预算的值会**覆盖**预算——调用方明确说「我要更多」时就该给，
+	// 预算的作用是兜住默认值，不是禁止扩量。真正的上限由调用方（工具层）把关。
+	Limit int
+	// Paths 是路径过滤：只保留这些前缀下的变化（点号边界，与 ws 的 Paths 同语义）。
+	//
+	// 这是「只看我关心的字段」的关键：不过滤时预算会被一 tick 几十条
+	// 行为/器官噪声占满，体力这类真正想看的字段根本挤不进前 12 条。
+	// 被过滤掉的事件**不计入 dropped**：它们不是被策略丢的，是没被要求。
+	Paths []string
+}
+
 // Select applies the policy to the events after since: noise and sub-threshold
 // changes are dropped, repeated normal changes of one path merge inside the
 // coalesce window, and the result is ordered critical-first then budget-capped.
 func Select(bus BusAPI, scope string, since int64, limit int, policy PolicyAPI) Selection {
+	return SelectWith(bus, scope, SelectOptions{Since: since, Limit: limit}, policy)
+}
+
+// MatchPath 报告一个路径是否命中过滤列表（空列表=全收）。
+//
+// 匹配规则与 ws 的 Paths 一致：完全相同，或以「过滤项 + .」开头。
+// 这样传「角色状态」能命中「角色状态.体力」，但不会误命中「角色状态X」。
+func MatchPath(path string, filters []string) bool {
+	if len(filters) == 0 {
+		return true
+	}
+	for _, filter := range filters {
+		if path == filter || strings.HasPrefix(path, filter+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectWith 是带路径过滤与显式上限的 Select。
+func SelectWith(bus BusAPI, scope string, opts SelectOptions, policy PolicyAPI) Selection {
+	since := opts.Since
 	version := bus.Version(scope)
 	if since > version {
 		since = version
@@ -46,6 +86,11 @@ func Select(bus BusAPI, scope string, since int64, limit int, policy PolicyAPI) 
 	dropped := 0
 	for _, event := range raw {
 		if event.Seeded || event.Path == "" {
+			continue
+		}
+		if !MatchPath(event.Path, opts.Paths) {
+			// 没被要求 ≠ 被丢弃：不计 dropped，否则 dropped 会虚高成一个
+			// 看不出含义的数字。
 			continue
 		}
 		tier := policy.TierOf(event.Path)
@@ -85,8 +130,9 @@ func Select(bus BusAPI, scope string, since int64, limit int, policy PolicyAPI) 
 		return collected[left].Seq < collected[right].Seq
 	})
 	capacity := budget.MaxItems
-	if limit > 0 && limit < capacity {
-		capacity = limit
+	if opts.Limit > 0 {
+		// 显式 limit 覆盖预算（可放大也可缩小）。调用方要为自己的请求负责。
+		capacity = opts.Limit
 	}
 	selection := Selection{Version: version, Dropped: dropped}
 	switch {
