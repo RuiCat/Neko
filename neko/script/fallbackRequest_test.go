@@ -203,6 +203,10 @@ func TestFallbackRequestRespectsBusyStates(t *testing.T) {
 			f.set(t, tc.path, tc.value)
 			if tc.name == "深睡" {
 				f.set(t, "睡眠.睡眠债", 60)
+				// 还得喂饱：bSleepWakeHungry 会在饱食 < 10 时打断深睡
+				// （那是正确行为——饿醒的人本来就该被请求）。这条用例要测
+				// 的是「能维持深睡的角色不被请求打扰」，所以先把她喂饱。
+				f.feed(t)
 			}
 			f.tick(t, 15)
 			if got := f.text("请求.状态"); got != "空闲" {
