@@ -41,7 +41,28 @@ func newMoveFixture(t *testing.T) *moveFixture {
 	}, nil); err != nil {
 		t.Fatalf("create world: %v", err)
 	}
-	return &moveFixture{runtime: runtime, ent: runtime.Store.Get("角色:猫猫")}
+	ent := runtime.Store.Get("角色:猫猫")
+	// 移动测试要的是「房间内移动能到达」，不该被生理需求或作息打断。
+	//
+	// 实测漏了这一步时，TestInRoomMoveArrives 偶发失败：
+	// 角色饿了，作息/自主写 行为.主动="吃饭"，bfEat 把 行动.结果 覆盖成
+	// 「吃饱了」，而断言期望它提到到达的点位。那不是移动坏了，是
+	// **饥饿正确地打断了移动**——测试需要一个不饿的环境。
+	for path, value := range map[string]any{
+		"作息.启用":  false, // 关掉作息，避免它按「清晨」安排吃饭
+		"代谢.胃内容": 1500,
+		"身体.水分":  95,
+		"睡眠.疲劳":  0,
+		"睡眠.睡眠债": 0,
+		"伤害.疼痛":  0,
+		"交互.动作":  "",
+		"行为.主动":  "",
+	} {
+		if err := ent.Set(path, value); err != nil {
+			t.Fatalf("准备移动测试环境 %s: %v", path, err)
+		}
+	}
+	return &moveFixture{runtime: runtime, ent: ent}
 }
 
 func (f *moveFixture) set(t *testing.T, path string, value any) {

@@ -109,11 +109,27 @@ func OverlappingPaths(left, right map[string]any) []string {
 	return conflicts
 }
 
+// pathsOverlap 判断两条路径是否冲突：完全相同，或者一条是另一条的父级。
+//
+// 不写 `strings.HasPrefix(left, right+".")`：那个 `right+"."` 每次调用都会
+// 分配一个新字符串，而 OverlappingPaths 是 O(n²) 的两两比较——`角色基础`
+// 组合了 38 个模板，每个内核几百到上千个叶子字段，一次启动就是几百万次
+// 调用。实测 CPU profile 里 runtime.concatstrings 占 45%，整体启动 22 秒。
+//
+// 改成「先比长度、再比前缀、最后看边界字符」，一处分配都没有。
 func pathsOverlap(left, right string) bool {
 	if left == right {
 		return true
 	}
-	return strings.HasPrefix(left, right+".") || strings.HasPrefix(right, left+".")
+	// left 比 right 长：left 可能是 right 的子路径。
+	if len(left) > len(right) && left[len(right)] == '.' && strings.HasPrefix(left, right) {
+		return true
+	}
+	// right 比 left 长：right 可能是 left 的子路径。
+	if len(right) > len(left) && right[len(left)] == '.' && strings.HasPrefix(right, left) {
+		return true
+	}
+	return false
 }
 
 // ValidateComposition enforces the strict single-owner rule for one composed
