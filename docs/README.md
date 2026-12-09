@@ -62,3 +62,16 @@
 
 已完成的规划、已被取代的设计、历史扫描报告都在 [archive/](archive/)，
 清单与「为什么归档」见 [archive/README.md](archive/README.md)。**不要照着归档文档改代码。**
+
+## 验证工具
+
+`tools/` 下是对着**真跑着的服务**做黑盒验证的脚本。它们守的都是「看代码
+看不出来」的性质：
+
+| 脚本 | 守什么 |
+|---|---|
+| `realtimeTicker.py` | 长时间真实时钟：内存泄漏、日志膨胀、数据腐化 |
+| `wsMultiClient.py` | WebSocket 多客户端：帧一致、分区路由、慢客户端隔离、越权拒绝 |
+| `setAudit.py` | 静态：哪些 `Set*` 方法定义了却没人调用 |
+
+见 [tools/README.md](../tools/README.md)。
