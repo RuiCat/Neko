@@ -310,10 +310,22 @@ monitor 从 2024 行降到 1439 行，再降到 **约 1150 行**——它现在�
 ```
 
 ```go
+// 先把凭据库装进 pusher，再挂端点。
+//
+// 这一行曾经漏掉（`SetKeys` 从没被调用），而 Handler 传的又是空串
+// （`pusher.Handler("")`），于是两个校验分支都不成立——/ws 上任何请求
+// 都能握手成功。详见 docs/known-gaps.md 的「WS 端点曾经完全没有鉴权」。
+if hasAnyKey(runtime.Keys) {
+    pusher.SetKeys(runtime.Keys)
+}
 mux := http.NewServeMux()
 mux.Handle("/", mcpHandler)
-mux.Handle(wsPath, pusher.Handler(runtime.Config.HttpToken))
+mux.Handle(wsPath, pusher.Handler(""))   // 静态 token 留空：凭据走 SetKeys
 ```
+
+**教训**：文档里写的 `pusher.Handler(runtime.Config.HttpToken)` 对应的配置项
+`HttpToken` 在实现里根本不存在——计划写了一个「静态 token」入口，落地时
+既没加配置项、也没装凭据库，两边都空，等于不校验。
 
 ### 11.3 tick 是心跳，不是变更通知
 

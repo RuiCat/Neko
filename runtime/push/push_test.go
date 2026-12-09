@@ -26,13 +26,24 @@ func TestTickReachesSubscribedPartition(t *testing.T) {
 	pusher.Wire()
 	defer pusher.CloseAll()
 
-	httpServer := httptest.NewServer(pusher.Handler(""))
+	// 显式给一个静态 token。
+	//
+	// 原来这里是 `Handler("")` —— 空 token 曾经等于「不校验」，这条测试
+	// 因此能在无凭据的情况下连上。那个行为已经被当成漏洞修掉了
+	// （见 handshakeAuth_test.go），现在空 token 是拒绝连接。
+	//
+	// 测试仍然应该走「配置了凭据」这条真实路径，而不是依赖「不配就等于放开」。
+	const token = "test-token"
+	httpServer := httptest.NewServer(pusher.Handler(token))
 	defer httpServer.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/?partition=" + "角色:咪咪"
-	conn, _, err := websocket.Dial(ctx, url, nil)
+	// 命令行客户端用 X-Auth-Token 传凭据。
+	headers := http.Header{}
+	headers.Set("X-Auth-Token", token)
+	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: headers})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

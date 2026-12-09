@@ -107,6 +107,24 @@ func Serve(options ServeOptions) error {
 		if wsPath == "" {
 			wsPath = "/ws"
 		}
+		// WS 也必须走凭据库。
+		//
+		// 原来这一行只有 `pusher.Handler("")`：静态 token 是空串，而
+		// `SetKeys` 从没被调用过，于是 `handshake()` 里两个分支都不拦——
+		// **任何人**（含完全不带凭据的请求）都能握上手并订阅推送。
+		// 实测：无凭据 / 错凭据 / 梦梦的凭据订猫猫的分区，全部 101。
+		//
+		// HTTP 那一侧早就在用 BearerAuthFromDB，WS 侧漏了同一件事——
+		// 一个端口两种协议，鉴权却只做了一半。
+		if hasAnyKey(runtime.Keys) {
+			pusher.SetKeys(runtime.Keys)
+			log.Printf("astrbox: WS 按凭据库鉴权（子协议 / X-Auth-Token / Bearer）")
+		} else {
+			// 无凭据库时 WS 仍要拒：HTTP 那边靠「非回环 + 无凭据就直接不启动」
+			// 兜住了，WS 挂在同一个端口上，所以走到这里必然是回环部署。
+			// 回环之下也不能全放开——本机的其他用户进程一样能连。
+			log.Printf("astrbox: 警告：WS 无凭据库，仅接受回环地址的匿名连接")
+		}
 		// MCP 与 WS 挂在同一个 mux 上：一个端口，两种协议。
 		mux := http.NewServeMux()
 		mux.Handle("/", handler)
