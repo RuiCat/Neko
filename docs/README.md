@@ -14,6 +14,7 @@
 |---|---|
 | [mcp-tools.md](mcp-tools.md) | MCP 工具参考（参数与语义） |
 | [mcp-response-limits.md](mcp-response-limits.md) | 响应体积约束：四层防护、落盘与检索、dump 生命周期 |
+| [routine-plan.md](routine-plan.md) | 日常作息：按时间段兜底的行为（不强制） |
 | [autonomy.md](autonomy.md) | 自主行为：不等模型指示，自己把吃解决掉；四层找饭链与四个坑 |
 | [rule-lint.md](rule-lint.md) | 规则静态检查：启动/apply 时发现「引用了不存在的东西」 |
 | [stress-testing.md](stress-testing.md) | 压力测试：不变量、稀缺、重启、竞争、数据腐化 |
