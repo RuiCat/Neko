@@ -1,9 +1,14 @@
-// 日程：数据驱动的「几点该做什么」，只产生提示，不写意图。
+// 作息：数据驱动的「几点该做什么」。一张表，两种用法：
 //
-// 分层契约（docs/cognition-layers.md）：仓库里所有规则都是被动结算，
-// 没有任何一条主动写 行为.主动 / 行动.当前 / 规划.目标。日程因此也只能
-// 提高 请求.紧迫度、给出卡片，真正的动作仍由上层写。这些用例同时把
-// 「阈值全部来自 判定阈值.*」这条也钉住。
+//	作息规则（8667–8671）  自己执行
+//	兜底补全（8700+）      折算分值、生成卡片，交给上层
+//
+// 原日程内核已合并进作息内核（docs/schedule-merge-plan.md），
+// 这些用例原先测 日程.*，现在测 作息.* —— 被测的行为完全一样：
+// 「该做没做」累积成紧迫度、卡片带要求字段与可选动作、阈值全部来自数据。
+//
+// 分层契约（docs/cognition-layers.md）：兜底补全不写意图。作息规则会写，
+// 那是它的职责（自主层是唯一例外）；这里测的是**兜底那一侧**不写。
 package registry
 
 import (
@@ -16,7 +21,7 @@ import (
 	"github.com/RuiCat/Neko/neko/function"
 )
 
-// scheduleFixture builds a character whose 日程 data drives one entry per phase.
+// scheduleFixture builds a character whose 作息 data drives one entry per phase.
 type scheduleFixture struct {
 	*fallbackFixture
 	world *entity.Entity
@@ -42,14 +47,26 @@ func newScheduleFixture(t *testing.T, phase string) *scheduleFixture {
 	}
 	if _, err := store.Create("角色:猫猫", "角色基础", map[string]any{
 		"基础": map[string]any{"名字": "角色:猫猫"},
-		"日程": map[string]any{"条目": []any{
-			map[string]any{"时段": phase, "应做": "吃饭", "要求字段": "行为.主动", "可选": "吃饭 / 吃早饭"},
-		}},
+		"作息": map[string]any{
+			// 关掉「自己执行」，只保留「算数据」。
+			//
+			// 这个文件测的是**兜底补全那一侧**：该做没做时把紧迫度抬起来、
+			// 生成卡片交给上层。如果 启用=true，作息规则会自己把
+			// 行为.主动 写成「吃饭」，于是 作息已做() 立刻为真、已进归零、
+			// 请求永远不发——测不到想测的东西。
+			//
+			// 合并日程内核时正是靠这个开关把「算」和「做」分开的：
+			// rtMatch / rtProgress 不看 启用，只有 rtSleep/rtEat/... 看。
+			"启用": false,
+			"表": []any{
+				map[string]any{"时段": phase, "应做": "吃饭", "要求字段": "行为.主动", "可选": "吃饭 / 吃饭"},
+			},
+		},
 	}, nil); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	base := &fallbackFixture{store: store, machine: machine, ent: store.Get("角色:猫猫")}
-	// 喂饱，让生理需求不干扰日程的分值。
+	// 喂饱，让生理需求不干扰作息的分值。
 	base.feed(t)
 	return &scheduleFixture{fallbackFixture: base, world: world}
 }
@@ -69,10 +86,10 @@ func TestScheduleMarksPhaseEntry(t *testing.T) {
 	f.holdPhase(t)
 	f.tick(t, 30)
 
-	if got := f.text("日程.命中"); got != "吃饭" {
-		t.Fatalf("日程.命中 = %q, want 吃饭（时段=%q）", got, f.text("日程.时段"))
+	if got := f.text("作息.命中"); got != "吃饭" {
+		t.Fatalf("日程.命中 = %q, want 吃饭（时段=%q）", got, 当前世界时段Of(f, t))
 	}
-	if got := f.text("日程.要求字段"); got != "行为.主动" {
+	if got := f.text("作息.要求字段"); got != "行为.主动" {
 		t.Fatalf("日程.要求字段 = %q, want 行为.主动", got)
 	}
 	// 命中即 60 分，低于触发线，不打扰。
@@ -97,14 +114,14 @@ func TestScheduleEscalatesAfterGrace(t *testing.T) {
 	f.holdPhase(t)
 	f.tick(t, grace)
 	if got := f.number("请求.紧迫度"); got != line {
-		t.Fatalf("宽限用尽后 紧迫度 = %d, want %d（已进=%d）", got, line, f.number("日程.已进"))
+		t.Fatalf("宽限用尽后 紧迫度 = %d, want %d（已进=%d）", got, line, f.number("作息.已进"))
 	}
 
 	// 再走一个宽限窗口，分值应越过触发线并发出请求。
 	f.holdPhase(t)
 	f.tick(t, grace)
 	if got := f.number("请求.紧迫度"); got <= line {
-		t.Fatalf("超过宽限后 紧迫度 = %d，应大于 %d（已进=%d）", got, line, f.number("日程.已进"))
+		t.Fatalf("超过宽限后 紧迫度 = %d，应大于 %d（已进=%d）", got, line, f.number("作息.已进"))
 	}
 	if got := f.text("请求.状态"); got != "待响应" {
 		t.Fatalf("越过触发线后应发请求，状态 = %q（紧迫度=%d）", got, f.number("请求.紧迫度"))
@@ -150,14 +167,14 @@ func TestScheduleResetsWhenDone(t *testing.T) {
 	f.tick(t, 30)
 	f.holdPhase(t)
 	f.tick(t, 30)
-	if got := f.number("日程.已进"); got == 0 {
+	if got := f.number("作息.已进"); got == 0 {
 		t.Fatalf("已进 = %d，命中未做时应累积", got)
 	}
 
 	f.set(t, "行为.主动", "吃饭")
 	f.holdPhase(t)
 	f.tick(t, 30)
-	if got := f.number("日程.已进"); got != 0 {
+	if got := f.number("作息.已进"); got != 0 {
 		t.Fatalf("上层做了之后 已进 = %d, want 0", got)
 	}
 }
@@ -180,4 +197,15 @@ func TestThresholdsAreData(t *testing.T) {
 	if got := f.text("请求.状态"); got != "空闲" {
 		t.Fatalf("触发线 90 时不该发请求，状态 = %q", got)
 	}
+}
+
+// 当前世界时段Of 读世界实体上的阶段值。
+//
+// 合并前 日程.时段 是角色身上的一个缓存字段；合并后不再缓存，
+// 需要时从世界读——同一份事实不做两份。
+func 当前世界时段Of(f *scheduleFixture, t *testing.T) string {
+	t.Helper()
+	phase, _ := f.world.Get("状态.阶段")
+	text, _ := phase.(string)
+	return text
 }

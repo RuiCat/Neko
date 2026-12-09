@@ -422,8 +422,12 @@ tick3(+60m)：饱食=45  饥饿=55  胃内容=678
 
 **11.2 日程数据层**
 
-新增 `日程内核`（`scripts/kernel/schedule/`，8680–8699）。条目是数据，
-写在 `@实例` 的 `日程.条目`，示例见 `docs/examples/character_schedule.neko`。
+新增 `作息内核`（`scripts/kernel/routine/`，8666–8699）。条目是数据，
+写在 `@实例` 的 `作息.表`。
+
+> **注意**：原 `日程内核`（8680–8699）已合并进作息内核，
+> 详见 [schedule-merge-plan.md](schedule-merge-plan.md)。旧的 `日程.条目`
+> 不再生效，启动时会给出 `schedule.legacy.data` 警告。
 
 **它不写意图**：只把「该做但没做」折算成 `请求.紧迫度`，动作仍由上层写
 `行为.主动` / `行动.当前`。`TestScheduleNeverWritesIntent` 断言三层意图字段始终为空。

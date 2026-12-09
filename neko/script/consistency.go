@@ -106,3 +106,62 @@ func (r *Registry) addConsistency(code string, severity diagnostics.Severity, sc
 		Script: script, Message: message, Hint: hint,
 	})
 }
+
+// PruneMissingSources 删除「注册表里有、磁盘上没有」的脚本条目。
+//
+// 注册表（scripts.json）是**派生索引**，源文件才是真值。删掉一个内核的
+// 源文件之后，条目会一直留在注册表里，每次启动都报几条
+// `script.source.missing`——它们不会自愈，因为引导只处理「磁盘上有但
+// 注册表没有」这个方向（HasUnregisteredSources），反方向没人管。
+//
+// 安全性：
+//
+//	· 判据是「indexSources 扫出来的集合里没有」而不是「stat 失败」——
+//	  后者会把路径配置错误误判成文件删除，一次清掉整个注册表。
+//	· 源文件真的回来时，HasUnregisteredSources 会触发重新引导，
+//	  条目自动重建。所以这里删掉不丢东西。
+//
+// 返回被删除的条目名。
+func (r *Registry) PruneMissingSources() []string {
+	r.indexSources()
+	r.sourcesMu.RLock()
+	present := make(map[string]bool, len(r.sources))
+	for key := range r.sources {
+		present[key] = true
+	}
+	r.sourcesMu.RUnlock()
+
+	r.mu.Lock()
+	var missing []string
+	for key := range r.entries {
+		if !present[key] {
+			missing = append(missing, key)
+		}
+	}
+	r.mu.Unlock()
+	if len(missing) == 0 {
+		return nil
+	}
+	sort.Strings(missing)
+	for _, key := range missing {
+		owner, name := splitKey(key)
+		// Remove 会拒绝「还有别人依赖的模板」——孤儿脚本的模板通常
+		// 已经没人用了，但如果有依赖，保留条目比强删安全。
+		if result := r.Remove(owner, name); !result.OK {
+			continue
+		}
+	}
+	if r.diagnostics != nil {
+		for _, key := range missing {
+			r.diagnostics.Add(diagnostics.Record{
+				Code:     "script.pruned",
+				Severity: diagnostics.SEVERITY_INFO,
+				Source:   "registry",
+				Script:   key,
+				Message:  "源文件已不存在，注册表条目已清理（注册表是派生索引）",
+				Hint:     "如果这是误删，把源文件放回去再重启即可自动重建",
+			})
+		}
+	}
+	return missing
+}
