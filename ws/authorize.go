@@ -1,41 +1,61 @@
 // authorize.go 决定一条连接能订阅哪些分区。
 //
-// 握手的认证只回答「你是谁」；订阅还要回答「你能看谁」。两者分开是因为
-// 一条连接可能被允许看多个分区（自己的 + 共享的场景），而握手时只有一个
-// X-Neko-Entity。
+// 握手时业务给出「允许集合」，之后每一次 subscribe/unsubscribe 都对着同一份
+// 集合判定。早先的做法是握手判一次（按凭据绑定的单个实体）、订阅时再走一遍
+// PartitionPolicy——两条路径各写一套规则，结果就是「握手放行的 admin 聚合分区，
+// 连上之后再发 subscribe 又被 policy 拒掉」。现在只有一份数据、一个判据。
 package ws
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
-// PartitionPolicy 判定一条连接能否订阅某个分区。
+// PartitionSet 是一条连接允许订阅的分区集合。
 //
-// 返回 error 表示拒绝，连接会收到一帧 error 并保持断开订阅的状态（不关连接：
-// 订阅失败不该把整条连接打死，客户端可能只是拼错了分区名）。
-type PartitionPolicy interface {
-	// Allow 报告 principal 能否订阅 target 分区。
-	Allow(principal, target string) error
+// nil 表示不限制：单机面板、stdio 这类没有多租户概念的部署用它。
+// 空但非 nil 的集合表示「一个都不许」——与「不限」是两件事，不要混。
+type PartitionSet map[string]bool
+
+// ParsePartitions 把字符串列表规整成集合：去空白、去重。
+func ParsePartitions(names []string) PartitionSet {
+	if names == nil {
+		return nil
+	}
+	set := make(PartitionSet, len(names))
+	for _, name := range names {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			set[trimmed] = true
+		}
+	}
+	return set
 }
 
-// PartitionPolicyFunc 把函数适配成 PartitionPolicy。
-type PartitionPolicyFunc func(principal, target string) error
-
-// Allow 实现 PartitionPolicy。
-func (f PartitionPolicyFunc) Allow(principal, target string) error { return f(principal, target) }
-
-// SelfOnly 是最严的策略：只能订阅自己的分区（握手时绑定的那个）。
-//
-// 单角色部署用它就够——没有共享分区可看，也就没有越权的余地。
-func SelfOnly(principal, target string) error {
-	if strings.TrimSpace(principal) == strings.TrimSpace(target) {
+// Allow 判定一个目标分区。
+func (s PartitionSet) Allow(target string) error {
+	if s == nil {
+		return nil
+	}
+	if s[strings.TrimSpace(target)] {
 		return nil
 	}
 	return ErrForbidden
 }
 
+// List 返回排序后的分区名（日志与 hello 帧用）。
+func (s PartitionSet) List() []string {
+	out := make([]string, 0, len(s))
+	for name := range s {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // ErrForbidden 表示订阅了一个没有权限的分区。
 var ErrForbidden = forbiddenError{}
 
-// forbiddenError 是一个哨兵错误，文案给客户端看。
+// forbiddenError 是一条给客户端看的拒绝原因。
 type forbiddenError struct{}
 
 // Error 实现 error。

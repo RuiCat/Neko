@@ -1,4 +1,7 @@
-// client.go 是一条连接的状态：订阅、seq、出站队列与背压降级。
+// client.go 是一条连接的状态：订阅哪些分区、seq、出站队列与背压降级。
+//
+// 一条连接可以同时订阅多个分区（一把凭据绑了多个实体时就是这样）：
+// 帧里始终带 partition 字段，客户端据此分开处理，库不替它合并。
 package ws
 
 import (
@@ -25,23 +28,30 @@ type Client struct {
 
 	mu  sync.Mutex
 	seq uint64
-	// principal 是握手时绑定的分区：这条连接「是谁」。订阅别的分区要过策略。
+	// principal 是主分区：这条连接「是谁」（凭据绑定的第一个实体）。
 	principal string
-	partName  string
-	mode      SubscribeMode
-	paths     []string
-	out       chan []byte
-	resync    chan struct{}
+	// allowed 是允许订阅的分区集合。nil 表示不限制。
+	allowed PartitionSet
+	// parts 是当前实际订阅的分区集合（可以有多个）。
+	parts map[string]bool
+	mode  SubscribeMode
+	paths []string
+	out   chan []byte
+	// resync 请求重新对齐；多分区时一次对齐所有分区。
+	resync chan struct{}
 	// topics 为空表示收全部 topic。
 	topics map[string]bool
 }
 
-// newClient 建一条连接状态。partName 来自握手参数，mode 来自订阅。
-func newClient(hub *Hub, conn *websocket.Conn, partName string, mode SubscribeMode, topics []string, paths []string) *Client {
+// newClient 建一条连接状态。
+//
+// principal 进 hello 帧；allowed 为 nil 时允许订阅任意分区（单机模式）。
+func newClient(hub *Hub, conn *websocket.Conn, principal string, allowed PartitionSet, mode SubscribeMode, topics []string, paths []string) *Client {
 	client := &Client{
-		hub: hub, conn: conn, partName: partName, mode: mode,
-		paths: paths, out: make(chan []byte, OUT_BUFFER),
+		hub: hub, conn: conn, principal: principal, allowed: allowed,
+		mode: mode, paths: paths, out: make(chan []byte, OUT_BUFFER),
 		resync: make(chan struct{}, 1), topics: map[string]bool{},
+		parts: map[string]bool{},
 	}
 	for _, topic := range topics {
 		if trimmed := strings.TrimSpace(topic); trimmed != "" {
@@ -51,26 +61,56 @@ func newClient(hub *Hub, conn *websocket.Conn, partName string, mode SubscribeMo
 	return client
 }
 
-// setPartition 记录当前分区名（attach 时调用）。
-// setPrincipal 记录握手绑定的分区（身份）。
-func (c *Client) setPrincipal(name string) {
-	c.mu.Lock()
-	c.principal = name
-	c.mu.Unlock()
-}
-
-// principalPartition 返回握手绑定的分区。
-func (c *Client) principalPartition() string {
+// initialParts 是握手完成后默认订阅的分区：允许集合里的全部；没有集合就是主分区。
+func (c *Client) initialParts() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.principal
+	if list := c.allowed.List(); len(list) > 0 {
+		return list
+	}
+	if c.principal != "" {
+		return []string{c.principal}
+	}
+	return nil
 }
 
-// setPartition 记录当前分区名（attach 时调用）。
-func (c *Client) setPartition(name string) {
+// partsList 返回当前订阅的分区（排序，便于断言与日志）。
+func (c *Client) partsList() []string {
 	c.mu.Lock()
-	c.partName = name
+	defer c.mu.Unlock()
+	out := make([]string, 0, len(c.parts))
+	for name := range c.parts {
+		out = append(out, name)
+	}
+	// 分区数很少，插入排序就够，省一个 import。
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j] < out[j-1]; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}
+
+// addPart / removePart 维护当前订阅集合。
+func (c *Client) addPart(name string) {
+	c.mu.Lock()
+	if c.parts == nil {
+		c.parts = map[string]bool{}
+	}
+	c.parts[name] = true
 	c.mu.Unlock()
+}
+
+func (c *Client) removePart(name string) {
+	c.mu.Lock()
+	delete(c.parts, name)
+	c.mu.Unlock()
+}
+
+func (c *Client) hasPart(name string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.parts[name]
 }
 
 // wantsTopic 报告该连接是否关心某个 topic。
@@ -103,30 +143,54 @@ func (c *Client) acceptsPath(path string) bool {
 	return false
 }
 
-// sendInitial 排队 hello 与（按模式）全量快照。调用方持分区锁。
-func (c *Client) sendInitial(state *partition) {
+// sendHello 发一次 hello。多分区连接也只发一次：它是「这条连接是谁」，不是「哪个分区」。
+func (c *Client) sendHello() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.pushLocked(helloFrame(0, c.hub.version, c.hub.helloExtras(), time.Now()))
+	partitions := orderByPrincipal(c.principal, c.allowed.List())
+	c.pushLocked(helloFrame(0, c.hub.version, c.hub.helloExtras(), c.principal, partitions, time.Now()))
+}
+
+// orderByPrincipal 把主分区排到最前：客户端的「默认显示哪个角色」看的是
+// hello.partition，而 allowed.List() 是字典序——不排的话默认会落到名字靠前的
+// 那个角色上，跟凭据的主实体对不上。
+func orderByPrincipal(principal string, partitions []string) []string {
+	if principal == "" {
+		return partitions
+	}
+	out := make([]string, 0, len(partitions))
+	out = append(out, principal)
+	for _, name := range partitions {
+		if name != principal {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// sendSnapshotFor 为一个分区排队初始帧。调用方持分区锁。
+func (c *Client) sendSnapshotFor(state *partition, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.mode.wantsSnapshot() {
-		c.enqueueSnapshotLocked()
+		c.enqueueSnapshotLocked(name)
 	}
 	// mode=delta 的连接没有全量可对齐，用它订阅过的 topic 的最近一次事件
 	// 补一个起点，避免客户端在收到第一条增量前完全没有基准。
 	if c.mode == ModeDelta {
 		for topic, payload := range state.latest {
 			if len(c.topics) == 0 || c.topics[topic] {
-				c.pushLocked(eventFrame(0, c.partName, topic, payload))
+				c.pushLocked(eventFrame(0, name, topic, payload))
 			}
 		}
 	}
 }
 
-// enqueueSnapshotLocked 取一份全量并排队。失败时发 error 帧但不关连接：
-// 一次取数失败不该打断别人的面板。
-func (c *Client) enqueueSnapshotLocked() {
+// enqueueSnapshotLocked 取某个分区的一份全量并排队。
+// 失败时发 error 帧但不关连接：一次取数失败不该打断别人的面板。
+func (c *Client) enqueueSnapshotLocked(partitionName string) {
 	// 注意：调用方已持有 c.mu，这里不能走会再取锁的 topicList。
-	snapshot, err := c.hub.snapshot(c.partName, c.topicListLocked())
+	snapshot, err := c.hub.snapshot(partitionName, c.topicListLocked())
 	c.seq++
 	if err != nil {
 		raw, _ := json.Marshal(errorFrame(c.seq, "snapshot_failed", err.Error()))
@@ -134,7 +198,6 @@ func (c *Client) enqueueSnapshotLocked() {
 		return
 	}
 	// 每个 topic 一帧：客户端因此能按 topic 局部更新，不必整屏重画。
-	// 顺序遵循订阅列表，客户端按自己声明的顺序拿到快照。
 	for _, topic := range mergedTopicOrder(c.topicListLocked(), snapshot) {
 		data, hasData := snapshot.Topics[topic]
 		if failure, failed := snapshot.Errors[topic]; failed {
@@ -147,19 +210,12 @@ func (c *Client) enqueueSnapshotLocked() {
 			continue
 		}
 		c.seq++
-		raw, marshalErr := json.Marshal(snapshotFrame(c.seq, c.partName, topic, data))
+		raw, marshalErr := json.Marshal(snapshotFrame(c.seq, partitionName, topic, data))
 		if marshalErr != nil {
 			continue
 		}
 		c.enqueueRawLocked(raw)
 	}
-}
-
-// topicList 返回订阅的 topic 名（空表示全收）。
-func (c *Client) topicList() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.topicListLocked()
 }
 
 // topicListLocked 是 topicList 的不加锁版本；调用方须持 c.mu。
@@ -221,13 +277,20 @@ func (c *Client) scheduleResyncLocked() {
 	}
 }
 
-// resyncNow 用一份新快照替换掉可能缺失的中间态。
+// resyncNow 用一份新快照替换掉可能缺失的中间态：当前订阅的每个分区各一份。
 func (c *Client) resyncNow() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.drainLocked()
-	if c.mode.wantsSnapshot() {
-		c.enqueueSnapshotLocked()
+	if !c.mode.wantsSnapshot() {
+		return
+	}
+	names := make([]string, 0, len(c.parts))
+	for name := range c.parts {
+		names = append(names, name)
+	}
+	for _, name := range names {
+		c.enqueueSnapshotLocked(name)
 	}
 }
 
@@ -280,13 +343,23 @@ func (c *Client) readLoop(ctx context.Context) bool {
 	}
 }
 
-// applySubscribe 更新订阅：换分区、换模式、改过滤，然后按需重发快照。
+// applySubscribe 把订阅换成一个新的分区集合，然后按需重发快照。
+//
+// 「换」而不是「加」：客户端每次给出完整的目标集合，服务端不需要猜它想保留谁。
+// 单个分区用 `partition` 字段（等价于只有一个元素的集合），多个用 `partitions`。
 func (c *Client) applySubscribe(request SubscribeRequest) {
-	target := strings.TrimSpace(request.Partition)
-	if target == "" {
-		c.push(errorFrame(0, "bad_request", "subscribe 缺少 partition"))
+	targets := normalizeTargets(request)
+	if len(targets) == 0 {
+		c.push(errorFrame(0, "bad_request", "subscribe 缺少 partition / partitions"))
 		return
 	}
+	for _, target := range targets {
+		if err := c.allowed.Allow(target); err != nil {
+			c.push(errorFrame(0, "forbidden", err.Error()+": "+target))
+			return
+		}
+	}
+
 	if request.Mode != "" {
 		c.mu.Lock()
 		c.mode = ParseMode(string(request.Mode))
@@ -308,35 +381,33 @@ func (c *Client) applySubscribe(request SubscribeRequest) {
 		c.mu.Unlock()
 	}
 
-	// 换分区：先摘旧的，再挂新的。
-	c.mu.Lock()
-	previous := c.partName
-	c.mu.Unlock()
-	if previous != target {
-		// 换分区要过策略：否则绑定猫猫的连接订阅一下梦梦就能收别人的变更。
-		if err := c.hub.allow(c.principalPartition(), target); err != nil {
-			c.push(errorFrame(0, "forbidden", err.Error()))
-			return
+	// 先摘掉不在新集合里的分区，再挂上新增的。
+	for _, current := range c.partsList() {
+		if !containsString(targets, current) {
+			c.hub.detach(c, current)
 		}
-		c.hub.detach(c, previous)
-		c.hub.attach(c, target)
-		return
 	}
-	// 同分区：清队列后重发快照，让新过滤条件立即生效。
+	for _, target := range targets {
+		if !c.hasPart(target) {
+			c.hub.attach(c, target)
+			continue
+		}
+	}
+	// 集合没变也要重发快照：可能是 topic/path 过滤条件变了。
 	c.mu.Lock()
 	c.drainLocked()
 	c.scheduleResyncLocked()
 	c.mu.Unlock()
 }
 
-// applyUnsubscribe 退出当前分区（连接保留，可以再订阅别的）。
+// applyUnsubscribe 退订：不带分区就退订全部，带了就退掉那几个。
 func (c *Client) applyUnsubscribe(request SubscribeRequest) {
-	target := strings.TrimSpace(request.Partition)
-	c.mu.Lock()
-	current := c.partName
-	c.mu.Unlock()
-	if target == "" || target == current {
-		c.hub.detach(c, current)
+	targets := normalizeTargets(request)
+	if len(targets) == 0 {
+		targets = c.partsList()
+	}
+	for _, target := range targets {
+		c.hub.detach(c, target)
 	}
 }
 
@@ -344,7 +415,11 @@ func (c *Client) applyUnsubscribe(request SubscribeRequest) {
 func (c *Client) Run(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c.hub.attach(c, c.partName)
+
+	c.sendHello()
+	for _, name := range c.initialParts() {
+		c.hub.attach(c, name)
+	}
 
 	writerDone := make(chan struct{})
 	go func() {
@@ -353,10 +428,9 @@ func (c *Client) Run(ctx context.Context) {
 	}()
 
 	protocolError := c.readLoop(ctx)
-	c.mu.Lock()
-	current := c.partName
-	c.mu.Unlock()
-	c.hub.detach(c, current)
+	for _, name := range c.partsList() {
+		c.hub.detach(c, name)
+	}
 	cancel()
 	<-writerDone
 
@@ -369,6 +443,41 @@ func (c *Client) Run(ctx context.Context) {
 
 // closeNow 停机时强关。
 func (c *Client) closeNow() { _ = c.conn.CloseNow() }
+
+// normalizeTargets 把一次订阅请求规整成分区列表。
+func normalizeTargets(request SubscribeRequest) []string {
+	out := make([]string, 0, len(request.Partitions)+1)
+	for _, name := range request.Partitions {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if trimmed := strings.TrimSpace(request.Partition); trimmed != "" {
+		out = append(out, trimmed)
+	}
+	return uniqueStrings(out)
+}
+
+func uniqueStrings(items []string) []string {
+	seen := make(map[string]bool, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
 
 // mergedTopicOrder 先按订阅列表顺序，再补 provider 额外给出的 topic。
 //

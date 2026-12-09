@@ -17,8 +17,8 @@ type fakeClient struct {
 // newFakeClient 造一个不连 socket 的 Client。hub 由调用方在 attach 前挂上。
 func newFakeClient(hub *Hub, part string, mode SubscribeMode, topics ...string) (*Client, *fakeClient) {
 	client := &Client{
-		hub: hub, partName: part, mode: mode, out: make(chan []byte, OUT_BUFFER),
-		resync: make(chan struct{}, 1), topics: map[string]bool{},
+		hub: hub, principal: part, mode: mode, out: make(chan []byte, OUT_BUFFER),
+		resync: make(chan struct{}, 1), topics: map[string]bool{}, parts: map[string]bool{},
 	}
 	for _, topic := range topics {
 		client.topics[topic] = true
@@ -80,6 +80,8 @@ func TestDeltaModeSkipsSnapshot(t *testing.T) {
 	hub.Publish("猫猫", "state", map[string]any{"x": 1})
 
 	client, frames := newFakeClient(hub, "猫猫", ModeDelta)
+	// hello 现在由 Run 单独发（多分区连接只发一次），这里手动补一次以对齐历史断言。
+	client.sendHello()
 	hub.attach(client, "猫猫")
 
 	kinds := frames.kinds()

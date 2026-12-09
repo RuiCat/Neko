@@ -42,8 +42,8 @@ type snapshotter struct {
 
 // Snapshot 按 (分区, topic) 产出全量。
 //
-// 分区为实体 id 时只返回那个实体；这也是「一个连接只看自己的库」在推送侧的
-// 落地——订阅别人的分区会被 PartitionPolicy 拦在握手/订阅阶段。
+// 分区为实体 id 时只返回那个实体；「一个连接只看自己允许的分区」由握手给出
+// 的允许集合把关（多实体凭据能拿到多个分区，每个分区各取一份快照）。
 func (p *snapshotter) Snapshot(partition string, topics []string) (nekows.Snapshot, error) {
 	wanted := func(topic string) bool {
 		if len(topics) == 0 {
