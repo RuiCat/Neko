@@ -107,10 +107,6 @@ func ScopeMiddleware(pick func(nekomcp.Principal) entity.Store) nekomcp.Middlewa
 	}
 }
 
-// SetResolver wires the header → Principal resolver. 装上之后每个连接带
-// 就只看得到自己 + 全局库；没有绑定的连接仍走并集视图。
-func (s *Server) SetResolver(resolver nekomcp.Resolver) { s.resolver = resolver }
-
 // entityByID 全局按 id 找实体：先问 router（它会遍历所有库），
 // 没有 router 时退回当前视图。
 func (s *Server) entityByID(id string) *entity.Entity {
