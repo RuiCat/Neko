@@ -89,7 +89,8 @@ func RunKey(args []string) error {
 func keyAdd(keys *sqlite.Store, args []string) error {
 	fs := flag.NewFlagSet("key add", flag.ContinueOnError)
 	name := fs.String("name", "", "凭据名字")
-	entity := fs.String("entity", "", "绑定的实体 id")
+	entity := fs.String("entity", "", "主实体 id")
+	entities := fs.String("entities", "", "额外绑定的实体 id，逗号分隔（看板同时看多个角色时用）")
 	scopes := fs.String("scopes", "", "允许的工具组，逗号分隔")
 	tools := fs.String("tools", "", "精确工具白名单，逗号分隔")
 	admin := fs.Bool("admin", false, "授予管理权")
@@ -106,7 +107,8 @@ func keyAdd(keys *sqlite.Store, args []string) error {
 	}
 	record, err := keys.AddAPIKey(sqlite.APIKey{
 		Name: strings.TrimSpace(*name), Entity: strings.TrimSpace(*entity),
-		Scopes: splitList(*scopes), Tools: splitList(*tools),
+		Entities: splitList(*entities),
+		Scopes:   splitList(*scopes), Tools: splitList(*tools),
 		Admin: *admin, Enabled: true, Note: *note,
 	}, token)
 	if err != nil {
@@ -114,6 +116,12 @@ func keyAdd(keys *sqlite.Store, args []string) error {
 	}
 	fmt.Printf("已创建凭据 %s（%s）\n", record.Name, record.ID)
 	fmt.Printf("绑定实体: %s\n", orDash(record.Entity))
+	if len(record.Entities) > 0 {
+		fmt.Printf("附加实体: %s\n", strings.Join(record.Entities, "、"))
+	}
+	if len(record.Entities) > 0 {
+		fmt.Printf("附加实体: %s\n", strings.Join(record.Entities, "、"))
+	}
 	fmt.Printf("工具组: %s\n", orDash(strings.Join(record.Scopes, ",")))
 	if record.Admin {
 		fmt.Println("管理权: 是")

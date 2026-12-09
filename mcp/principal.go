@@ -35,6 +35,10 @@ type Principal struct {
 	// Entity is the entity this connection is bound to. 空串表示没有绑定，
 	// 这时工具走默认作用域（单机模式，与历史行为一致）。
 	Entity string
+	// Entities 是额外的绑定实体（一把凭据绑多个角色时用）。
+	// Entity 是主实体：默认作用域、写脚本的默认归属都落在它身上；
+	// Entities 只放宽「能读/能碰哪些实体」的检查。
+	Entities []string
 	// Scopes limits which tool groups this caller may use. Empty means all.
 	Scopes []string
 	// Tools 是精确的工具白名单。非空时只在白名单里的工具可用——
@@ -48,6 +52,32 @@ type Principal struct {
 
 // HasEntity reports whether the connection is bound to an entity.
 func (p Principal) HasEntity() bool { return strings.TrimSpace(p.Entity) != "" }
+
+// BoundEntities 返回这条连接绑定的全部实体（主实体在前）。
+func (p Principal) BoundEntities() []string {
+	out := make([]string, 0, len(p.Entities)+1)
+	seen := map[string]bool{}
+	for _, name := range append([]string{p.Entity}, p.Entities...) {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+// Binds 报告某个实体是否在这条连接绑定的集合里。
+func (p Principal) Binds(entityID string) bool {
+	target := strings.TrimSpace(entityID)
+	for _, name := range p.BoundEntities() {
+		if name == target {
+			return true
+		}
+	}
+	return false
+}
 
 // Allows reports whether one tool group is permitted. 空 Scopes 表示不限制。
 func (p Principal) Allows(group string) bool {
