@@ -254,3 +254,20 @@ func TestEscapeAttemptIsBadRequest(t *testing.T) {
 		}
 	}
 }
+
+// 多实体凭据：entity 参数只认自己绑定的那些。
+func TestFileEntityScope(t *testing.T) {
+	key := sqlite.APIKey{Entity: "角色:猫猫", Entities: []string{"角色:梦梦"}}
+	if !bindsEntity(key, "角色:猫猫") {
+		t.Fatal("主实体应可访问")
+	}
+	if !bindsEntity(key, " 角色:梦梦 ") {
+		t.Fatal("附加实体应可访问（且要容忍首尾空白）")
+	}
+	if bindsEntity(key, "角色:别人") {
+		t.Fatal("未绑定的实体必须被拒")
+	}
+	if bindsEntity(key, "") {
+		t.Fatal("空实体必须被拒")
+	}
+}
