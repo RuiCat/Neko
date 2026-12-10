@@ -30,6 +30,7 @@ var toolGroupPrefix = []struct {
 	{"dump_", nekomcp.GroupEngine},
 	{"stats", nekomcp.GroupEngine},
 	{"snapshot", nekomcp.GroupEngine},
+	{"snapshot_", nekomcp.GroupEngine},
 
 	// 实体工作区：文件 / 记忆 / 任务 / 对话。
 	// 归在 engine 组：任何宿主都需要，和「能用哪些工具」的分级是两件事。

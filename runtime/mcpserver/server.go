@@ -212,6 +212,8 @@ func (s *Server) Registry() *nekomcp.Registry {
 	reg.AddGroup(nekomcp.GroupEngine, "inventory", s.addInventoryTool)
 	reg.AddGroup(nekomcp.GroupEngine, "stats", s.addStatsTool)
 	reg.AddGroup(nekomcp.GroupEngine, "snapshot", s.addSnapshotTool)
+	// 快照的读回侧：列表与还原。
+	reg.AddGroup(nekomcp.GroupEngine, "snapshot_read", s.addSnapshotReadTools)
 	reg.AddGroup(nekomcp.GroupEngine, "event_log", s.addEventLogTool)
 	reg.AddGroup(nekomcp.GroupEngine, "observation", s.addObservationTool)
 	reg.AddGroup(nekomcp.GroupEngine, "world_clock", s.addWorldClockTool)
