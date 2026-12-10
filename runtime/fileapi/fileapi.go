@@ -78,7 +78,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target, rel, err := h.roots.Resolve(principal.Entity, rawPath)
+	// entity 是**可选的**附加绑定实体选择。
+	//
+	// 为什么需要它：一把凭据可以绑多个角色（api_key.entities），看板要显示
+	// 「每个角色自己的头像」。但 self:/ 的解析基准是实体——不给参数就只能
+	// 落到主实体上，结果所有角色都显示主实体那张图（实测两个角色头像一个样）。
+	//
+	// 安全边界不变：这里仍不接受任意实体，只认 principal.Binds 里那些。
+	// 越权请求按 403 拒，不回落主实体——静默回落会让调用方以为拿到了对的图。
+	entity := principal.Entity
+	if want := strings.TrimSpace(r.URL.Query().Get("entity")); want != "" {
+		if !bindsEntity(principal, want) {
+			http.Error(w, "无权访问该实体的工作区", http.StatusForbidden)
+			return
+		}
+		entity = want
+	}
+
+	target, rel, err := h.roots.Resolve(entity, rawPath)
 	if err != nil {
 		// 三种失败要分开报：路径非法（含 ".." 逃逸）400、前缀不认 403、
 		// 剩下的（如「这个连接没绑实体」）400。全归成 500 会让客户端以为
@@ -235,4 +252,27 @@ func splitScope(raw string) (string, string) {
 // 不必为了算哈希把整个文件读一遍。
 func etagOf(size int64, mod time.Time) string {
 	return fmt.Sprintf(`"%x-%x"`, size, mod.UTC().UnixNano())
+}
+
+// bindsEntity 判断凭据是否绑定某个实体。
+//
+// 注意这里是**直接查 APIKey 的两个字段**，不走 mcp.Principal.Binds：
+// fileapi 拿到的是 sqlite.APIKey（凭据表的一行），不是 MCP 连接的 Principal。
+// 两处判据必须等价——主实体 + 附加实体，去空白。差别在于 APIKey 没有
+// 那层「去重/修剪」的封装，所以在这里补一次，免得 " 角色:梦梦" 这种带空格
+// 的写法在 MCP 侧能过、在文件端点被拒。
+func bindsEntity(key sqlite.APIKey, id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	if strings.TrimSpace(key.Entity) == id {
+		return true
+	}
+	for _, name := range key.Entities {
+		if strings.TrimSpace(name) == id {
+			return true
+		}
+	}
+	return false
 }
