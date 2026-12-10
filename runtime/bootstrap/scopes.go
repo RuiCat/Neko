@@ -26,6 +26,7 @@ var toolGroupPrefix = []struct {
 	{"inventory", nekomcp.GroupEngine},
 	{"rules_list", nekomcp.GroupEngine},
 	{"behavior_vocabulary", nekomcp.GroupEngine},
+	{"entity_state_set_batch", nekomcp.GroupEngine},
 	// 大响应落盘后的取数工具：读自己产生的 dump，与 inventory 同组。
 	{"dump_", nekomcp.GroupEngine},
 	{"stats", nekomcp.GroupEngine},
