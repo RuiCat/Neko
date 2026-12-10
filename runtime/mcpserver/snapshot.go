@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,31 +81,18 @@ func (s *Server) addSnapshotTool(server *mcp.Server) {
 		if err := validateSnapshotName(name); err != nil {
 			return fail("非法快照名: %s", err)
 		}
-		entities := map[string]any{}
-		for _, ent := range s.resolveStore(ctx).ListAll() {
-			entities[ent.ID] = map[string]any{
-				"id": ent.ID, "type": ent.Type, "keys": ent.Keys,
-				"data": ent.Snapshot(), "_meta": ent.Meta,
-			}
-		}
-		payload := map[string]any{
-			"version": 1, "saved_at": time.Now().UTC().Format(time.RFC3339),
-			"entities": entities,
-		}
-		raw, err := json.MarshalIndent(payload, "", "  ")
-		if err != nil {
-			return fail("序列化失败: %s", err)
-		}
-		dir := filepath.Join(s.dataDir, "archives")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fail("创建 archives 失败: %s", err)
-		}
-		path := filepath.Join(dir, name+".json")
-		if err := atomicWriteFile(path, raw); err != nil {
+		// 文件格式与还原侧共用 writeSnapshot：两处各写一遍迟早会漂成两种。
+		if err := s.writeSnapshot(ctx, name); err != nil {
 			return fail("写快照失败: %s", err)
 		}
+		path := filepath.Join(s.dataDir, "archives", name+".json")
+		info, statErr := os.Stat(path)
+		size := int64(0)
+		if statErr == nil {
+			size = info.Size()
+		}
 		return jsonResult(map[string]any{
-			"path": path, "entities": len(entities), "bytes": len(raw),
+			"path": path, "entities": s.resolveStore(ctx).Count(), "bytes": size,
 		})
 	})
 }
