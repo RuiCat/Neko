@@ -214,6 +214,8 @@ func (s *Server) Registry() *nekomcp.Registry {
 	reg.AddGroup(nekomcp.GroupEngine, "snapshot", s.addSnapshotTool)
 	// 快照的读回侧：列表与还原。
 	reg.AddGroup(nekomcp.GroupEngine, "snapshot_read", s.addSnapshotReadTools)
+	// 跨实体原子批写：一次拿住状态锁写多个实体，中间不插 tick。
+	reg.AddGroup(nekomcp.GroupEngine, "batch_write", s.addBatchWriteTool)
 	reg.AddGroup(nekomcp.GroupEngine, "event_log", s.addEventLogTool)
 	reg.AddGroup(nekomcp.GroupEngine, "observation", s.addObservationTool)
 	reg.AddGroup(nekomcp.GroupEngine, "world_clock", s.addWorldClockTool)
