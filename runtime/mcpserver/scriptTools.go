@@ -161,4 +161,89 @@ func (s *Server) addInventoryTool(server *mcp.Server) {
 			"提示":     "还有更多就带 offset 继续取",
 		})
 	})
+	s.addVocabularyTool(server)
+}
+
+// vocabularyArgs 是 behavior_vocabulary 的参数。
+type vocabularyArgs struct {
+	Query string `json:"query,omitempty" jsonschema:"按词筛选（子串匹配，留空表示全部）"`
+	// Explain 为真时附带每条词由哪条规则、按什么优先级结算。
+	Explain bool `json:"explain,omitempty" jsonschema:"填 true 附带认领规则与结果文案"`
+
+	// Path 允许换成别的字段（如 行为.类型），默认 行为.主动。
+	//
+	// 留这个口子是因为同样的「静默丢弃」问题不止出现在 行为.主动 上，
+	// 但当前只有 行为.主动 有 bfUnknown 这种兜底清理规则。
+	Path string `json:"path,omitempty" jsonschema:"要查的字段路径，默认 行为.主动"`
+}
+
+// addVocabularyTool 注册 behavior_vocabulary。
+//
+// 存在的理由：`bfUnknown`（8990）会把任何没被认领的 `行为.主动` 静默清掉，
+// 只留一句「不知道怎么做「X」」。调用方想写对动作，唯一的办法是知道词表
+// 里有什么——而这个词表散在 behaviorRules / dailyRules / relationRules /
+// routineTick 好几个文件里，靠读脚本猜出来的成本很高（实测踩了四次）。
+//
+// 这里不维护第二份词表：直接从已加载的规则反解。脚本改了词表，输出跟着变。
+func (s *Server) addVocabularyTool(server *mcp.Server) {
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "behavior_vocabulary",
+		Description: "列出被规则认领的动作词（`行为.主动` 能写什么），以及每个词由哪条规则结算、" +
+			"结算后 行动.结果 会变成什么。写动作前先查这里，避免词写错被 bfUnknown 静默清掉。" +
+			"不维护第二份词表，直接从已加载的规则反解——脚本改了词表，这里跟着变。",
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args vocabularyArgs) (*mcp.CallToolResult, any, error) {
+		if s.machine == nil {
+			return fail("状态机未初始化，读不到规则")
+		}
+		path := strings.TrimSpace(args.Path)
+		if path == "" {
+			path = engine.ActionPath
+		}
+		if path != engine.ActionPath {
+			// 目前只有 行为.主动 有兜底清理规则，别的字段反解没有意义。
+			// 与其返回一份「看着像答案的空表」，不如直接说清楚。
+			return fail("目前只支持 %s（其它字段没有 bfUnknown 这种兜底清理规则，反解没有意义）", engine.ActionPath)
+		}
+
+		doc := engine.BuildVocabulary(s.machine.Rules())
+		query := strings.TrimSpace(args.Query)
+		words := make([]map[string]any, 0, len(doc.Words))
+		for _, word := range doc.Words {
+			if query != "" && !strings.Contains(word.Word, query) {
+				continue
+			}
+			item := map[string]any{"word": word.Word}
+			if args.Explain {
+				item["rules"] = word.Rules
+				if word.Result != "" {
+					item["result"] = word.Result
+				}
+			}
+			words = append(words, item)
+		}
+
+		payload := map[string]any{
+			"field": path,
+			"count": len(words),
+			"words": words,
+		}
+		if doc.Fallback != "" {
+			payload["fallback"] = doc.Fallback
+			payload["note"] = fmt.Sprintf(
+				"没被上面任何一条认领的值会被 %s 静默清空（只留「不知道怎么做「X」」）。"+
+					"写动作前先用这里的词；要扩词就改脚本里对应规则的 in {...} 集合。",
+				doc.Fallback)
+		} else {
+			// 没有兜底规则是更危险的情况：写错的词会永远卡在 行为.主动 上，
+			// 导致 rqFire 再也不触发、角色一动不动（历史上出过这个 bug）。
+			payload["note"] = "**没有找到兜底清理规则**：写错的动作不会失效，会永久卡在 " +
+				path + " 上，兜底请求从此不再触发。建议补一条 in 之外的兜底规则。"
+		}
+		if len(words) == 0 && query != "" {
+			payload["提示"] = fmt.Sprintf("没有匹配 %q 的词。去掉 query 看全部。", query)
+		} else if !args.Explain {
+			payload["提示"] = "要了解每个词由哪条规则结算、结果文案是什么，传 explain=true"
+		}
+		return jsonResult(payload)
+	})
 }
