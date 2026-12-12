@@ -341,11 +341,15 @@ func (s *Server) addEntityTools(server *mcp.Server) {
 		if accessErr := s.checkEntityAccess(ctx, args.Entity); accessErr != nil {
 			return fail("%s", accessErr)
 		}
+		// 写路径额外判一次：共享实体（世界/场景）对普通凭据只读。
+		if writeErr := s.checkEntityWrite(ctx, args.Entity); writeErr != nil {
+			return fail("%s", writeErr)
+		}
 		// 用 storeFor 而不是 resolveStore：resolveStore 只按**主实体**解析视图，
-        // 多实体凭据（api_key.entities）写第二个角色时会报「实体不存在」。
-        // 读路径（readBatch）早就用 storeFor 了，写路径漏了——实测绑猫猫的凭据
-        // 能读梦梦、写不了梦梦，就是这个不一致造成的。
-        paths, err := s.writeEntityPathsIn(s.storeFor(ctx, args.Entity), args.Entity, values, hardstate.SOURCE_MCP)
+		// 多实体凭据（api_key.entities）写第二个角色时会报「实体不存在」。
+		// 读路径（readBatch）早就用 storeFor 了，写路径漏了——实测绑猫猫的凭据
+		// 能读梦梦、写不了梦梦，就是这个不一致造成的。
+		paths, err := s.writeEntityPathsIn(s.storeFor(ctx, args.Entity), args.Entity, values, hardstate.SOURCE_MCP)
 		if err != nil {
 			if errors.Is(err, ErrEntityMissing) {
 				return fail("实体 '%s' 不存在。可用: %s", args.Entity, jsonString(s.entityIDs(ctx)))
