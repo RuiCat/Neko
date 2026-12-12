@@ -7,6 +7,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 
 	nekomcp "github.com/RuiCat/Neko/mcp"
 	"github.com/RuiCat/Neko/neko/entity"
@@ -51,6 +52,69 @@ func (s *Server) boundEntity(ctx context.Context) string {
 //
 // 有绑定时只允许碰自己和全局库里可见的实体；跨角色读取直接拒绝。
 // 这是「连接绑定实体」的安全意义：entity 参数不再是自由参数。
+// ErrSharedEntityReadOnly 表示想写一个共享实体（世界/场景/物品）。
+//
+// 共享实体对所有连接可见，但改动会影响所有角色——只有管理凭据能写。
+// 用独立错误值而不是拼字符串：调用方要能区分「没权限看」和「能看不能写」，
+// 这两件事的处置方式完全不同。
+var ErrSharedEntityReadOnly = errors.New("共享实体（世界/场景）对普通凭据只读；" +
+	"要改它请用管理凭据，或走 world_clock 这类专门工具")
+
+// checkEntityWrite 是 write 路径的额外约束：**共享实体只读**。
+//
+// 实测踩过：给梦梦的凭据加了 世界 的 entities 之后，它能直接把
+// 世界.状态.阶段 写成任意字符串，而世界是所有人的共享实体——
+// 猫猫那边立刻读到被改的值。`checkEntityAccess` 判的是「看不看得见」，
+// 全局库对所有人可见，所以那道检查放行了。
+//
+// 只有管理凭据能写共享实体。普通角色要看天气/时辰，读就够了。
+func (s *Server) checkEntityWrite(ctx context.Context, entityID string) error {
+	principal, ok := nekomcp.PrincipalFrom(ctx)
+	if !ok || !principal.HasEntity() || principal.Admin {
+		return nil
+	}
+	if entityID == "" {
+		return nil
+	}
+	// **共享实体的判断必须在 Binds 之前。**
+	//
+	// 实测踩过：给梦梦的凭据加了 世界 的 entities 之后，Binds("世界") 返回
+	// true，这个函数提前 return nil，于是它能直接写 世界.状态.阶段——
+	// 而世界是所有人的共享实体，猫猫那边立刻读到被改的值。
+	//
+	// 「绑定了它」和「它是私有的」是两件事：前者只说明这条连接**看得见**
+	// 它，后者才决定能不能独占着改。共享实体永远只有管理凭据能写。
+	if s.router != nil {
+		if owner, _ := s.router.Resolve(principal.Entity, entityID); owner == "world" {
+			return ErrSharedEntityReadOnly
+		}
+	}
+	// 没有 router 的装配（测试、单库模式）下没有「全局库」的概念，
+	// 但世界/场景仍然是所有人共享的，按名字兜一层。
+	if isSharedEntityName(entityID) {
+		return ErrSharedEntityReadOnly
+	}
+	return nil
+}
+
+// sharedEntityNames 是不属于任何角色、所有连接共享的实体。
+//
+// 名字兜底只用于没有 router 的装配：正常装配下由 router 判 owner=="world"，
+// 那个判据才是权威的（能覆盖任意新增场景）。这里列的是目前实际存在的三个。
+func isSharedEntityName(entityID string) bool {
+	switch entityID {
+	case "世界", "房子":
+		return true
+	}
+	// 场景实体（卧室/客厅/厨房/浴室）同样是共享的。
+	for _, room := range []string{"卧室", "客厅", "厨房", "浴室"} {
+		if entityID == room {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) checkEntityAccess(ctx context.Context, entityID string) error {
 	principal, ok := nekomcp.PrincipalFrom(ctx)
 	if !ok || !principal.HasEntity() {
@@ -66,7 +130,10 @@ func (s *Server) checkEntityAccess(ctx context.Context, entityID string) error {
 	owner, store := s.router.Resolve(principal.Entity, entityID)
 	switch {
 	case owner == "world":
-		// 全局库里的东西（场景/世界/物品）对所有连接可见。
+		// 全局库里的东西（场景/世界/物品）对所有连接**可见**。
+		//
+		// 注意这里**不能**拦写。本函数也被读路径（batchQuery / observation）
+		// 调用，拦在这里等于连读都不许了。写侧的约束在 checkEntityWrite。
 		return nil
 	case store != nil:
 		// 在自己的库里 —— 前面已判过与绑定实体相等，走到这里说明是别名实体，

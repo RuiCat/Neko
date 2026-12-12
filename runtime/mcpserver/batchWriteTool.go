@@ -47,6 +47,14 @@ func (s *Server) addBatchWriteTool(server *mcp.Server) {
 			bound = principal.Binds
 		}
 
+		// 共享实体（世界/场景）对普通凭据只读——批写同样要拦，
+		// 否则「一条一条写被拦、批量写能过」就成了绕过口子。
+		for _, entry := range entries {
+			if writeErr := s.checkEntityWrite(ctx, entry.Entity); writeErr != nil {
+				return fail("%s", writeErr)
+			}
+		}
+
 		plan, err := s.ValidateBatch(entries, bound)
 		if err != nil {
 			return fail("%s", err.Error())
