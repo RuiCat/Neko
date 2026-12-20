@@ -81,3 +81,43 @@ scripts/*.tmp
 /data/session-boards.json
 /plugins/*/node_modules/
 /data/emotes
+
+# ===== 二进制文件不提交 =====
+# 仓库只收文本：二进制在 diff 里不可读、会撑大历史、还被 GitHub 拒收大文件。
+# 测试需要的二进制夹具请 base64 内联到测试源码里（见 runtime/emote/npz_test.go）。
+*.npz
+*.npy
+*.db
+*.sqlite
+*.sqlite3
+*.apk
+*.aab
+*.jar
+*.so
+*.dylib
+*.dll
+*.exe
+*.bin
+*.ttf
+*.otf
+*.woff
+*.woff2
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.ico
+*.pdf
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.gz
+*.bz2
+*.xz
+*.7z
+*.mp3
+*.mp4
+*.wav
+*.ogg
