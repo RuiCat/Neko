@@ -8,6 +8,7 @@
     "强度[int,min:0,max:100]": 0,
     "润滑[int,min:0,max:100]": 0,
     "经验[int,min:0,max:100]": 0,
+    "经验余数[int,min:0,max:59]": 0,
     "酒精[int,min:0,max:100]": 0,
     "伙伴数[int,min:0,max:5]": 0,
     "体内暴露[bool]": false,
