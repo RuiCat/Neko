@@ -134,6 +134,21 @@ func semensIn(t *testing.T, raw any) []map[string]any {
 	return out
 }
 
+func numberValue(t *testing.T, value any) int {
+	t.Helper()
+	switch v := value.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	default:
+		t.Fatalf("value = %#v, want number", value)
+		return 0
+	}
+}
+
 func TestMaleLayerLifecycle(t *testing.T) {
 	f := newMaleLayerFixture(t)
 	f.tick(t, 1)
@@ -245,6 +260,20 @@ func TestMaleLayerLifecycle(t *testing.T) {
 	}
 	if _, ok := semens[0]["存活"]; !ok {
 		t.Fatal("semen entry should carry survival")
+	}
+	f.tick(t, 2)
+	semens = semensIn(t, f.get(t, f.fem, "器官性状.阴道.内容"))
+	if len(semens) != 1 {
+		t.Fatalf("vaginal semen entries after another tick = %d, want 1", len(semens))
+	}
+	if _, ok := semens[0]["活动力"]; !ok {
+		t.Fatal("semen activity should survive content limiting")
+	}
+	if _, ok := semens[0]["存活"]; !ok {
+		t.Fatal("semen survival should survive content limiting")
+	}
+	if got := numberValue(t, semens[0]["存活"]); got >= 720 {
+		t.Fatalf("semen survival = %d, want decayed", got)
 	}
 }
 
