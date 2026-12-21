@@ -16,6 +16,7 @@
 | 记忆晚一拍 | 情感 8991–8992 写 `待印记/待记忆`，记忆 8401 在下一 tick 消费（刻意避免同 tick 读写耦合） |
 | `{e}.ID` 有两处实现 | `engine/resolver.go` 与 `function/entityAccess.go` 各一份；**两处都有测试**（`clampTests` / `selfID_test.go`），改一处必须同时改另一处 |
 | 角色库模板 | 启动时从 `world.db` 同步（`syncTemplates`，只补/改、不删）。实体库独有的模板（如 `关系`）保留 |
+| 男性侧未实现 | 没有 阴茎/睾丸/前列腺/精囊 器官，没有勃起/射精/精子，`行为.体内暴露` 是一个 bool。这里是**规划**（[male-layer-plan.md](male-layer-plan.md)），不是已实现 |
 
 ## 怎么用这份文档
 
