@@ -359,3 +359,93 @@ func TestMaleLayerUrgencyAndVoiding(t *testing.T) {
 		t.Fatal("full bladder should be marked overflowing")
 	}
 }
+
+func TestMaleLayerAllTargets(t *testing.T) {
+	for _, target := range []string{"食道", "宫颈", "子宫", "输卵管"} {
+		t.Run(target, func(t *testing.T) {
+			f := newMaleLayerFixture(t)
+			f.tick(t, 1)
+
+			for path, value := range map[string]any{
+				"行为.类型": "亲密", "行为.强度": 60, "行为.唤起": 100,
+				"行为.高潮冷却": 0, "行为.不应期分钟": 0, "行为.经验": 0,
+				"行为.射精目标": target, "伤害.疼痛": 0,
+				"判定阈值.疼痛": 100, "器官性状.睾丸.精子量": 500,
+				"器官性状.前列腺.充血度": 50, "器官性状.精囊.充血度": 50,
+			} {
+				f.set(t, f.male, path, value)
+			}
+			f.tick(t, 1)
+			if got := f.stringValue(t, f.male, "行为.射精目标"); got != target {
+				t.Fatalf("ejaculate target = %q, want %q", got, target)
+			}
+			amount := f.intValue(t, f.male, "行为.射精量")
+			if amount <= 0 {
+				t.Fatalf("ejaculate amount = %d, want positive", amount)
+			}
+
+			for path, value := range map[string]any{
+				"行为.被内射量": amount, "行为.被内射部位": target,
+				"行为.被内射活动力": 100, "行为.被内射存活分钟": 720,
+				"器官性状." + target + ".内容":  []any{},
+				"器官性状." + target + ".内容量": 0,
+			} {
+				f.set(t, f.fem, path, value)
+			}
+			f.tick(t, 1)
+			if got := f.intValue(t, f.fem, "行为.被内射量"); got != 0 {
+				t.Fatalf("receipt marker = %d, want cleared", got)
+			}
+			if got := f.stringValue(t, f.fem, "行为.被内射部位"); got != "" {
+				t.Fatalf("receipt target marker = %q, want cleared", got)
+			}
+			semens := semensIn(t, f.get(t, f.fem, "器官性状."+target+".内容"))
+			if len(semens) != 1 {
+				t.Fatalf("%s semen entries = %d, want 1", target, len(semens))
+			}
+			if _, ok := semens[0]["活动力"]; !ok {
+				t.Fatalf("%s semen should carry activity", target)
+			}
+			if _, ok := semens[0]["存活"]; !ok {
+				t.Fatalf("%s semen should carry survival", target)
+			}
+		})
+	}
+}
+
+func TestMaleLayerUterineConception(t *testing.T) {
+	f := newMaleLayerFixture(t)
+	f.tick(t, 1)
+	for path, value := range map[string]any{
+		"基础.可孕": true, "生殖.周期分钟": 17280, "生殖.周期日": 12,
+		"生殖.受孕窗口": true, "生殖.避孕": false, "生殖.怀孕状态": "未孕",
+		"生殖.受孕概率": 100, "基础.属性.幸运": 100,
+		"行为.体内暴露": false,
+		"行为.被内射量": 10, "行为.被内射部位": "子宫",
+		"行为.被内射活动力": 100, "行为.被内射存活分钟": 720,
+		"器官性状.子宫.内容": []any{}, "器官性状.子宫.内容量": 0,
+	} {
+		f.set(t, f.fem2, path, value)
+	}
+	f.tick(t, 1)
+	if got := f.stringValue(t, f.fem2, "生殖.怀孕状态"); got != "早孕" {
+		t.Fatalf("pregnancy = %q, want 早孕", got)
+	}
+	if got := len(semensIn(t, f.get(t, f.fem2, "器官性状.子宫.内容"))); got != 1 {
+		t.Fatalf("uterine semen entries = %d, want 1", got)
+	}
+
+	f.set(t, f.fem2, "生殖.怀孕状态", "未孕")
+	f.set(t, f.fem2, "行为.被内射量", 0)
+	f.set(t, f.fem2, "行为.被内射部位", "")
+	f.set(t, f.fem2, "基础.属性.幸运", 0)
+	f.set(t, f.fem2, "生殖.受孕概率", 0)
+	f.set(t, f.fem2, "器官性状.子宫.内容", []any{map[string]any{
+		"物质": "精液", "量": 10, "能量": 0, "水分": 0, "温度": 370,
+		"活动力": 100, "存活": 1,
+	}})
+	f.tick(t, 2)
+	if got := len(semensIn(t, f.get(t, f.fem2, "器官性状.子宫.内容"))); got != 0 {
+		t.Fatalf("expired uterine semen entries = %d, want 0", got)
+	}
+}
