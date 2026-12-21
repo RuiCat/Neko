@@ -1,5 +1,5 @@
 // 妖精：第六个种族修饰（与 人族/猫娘/犬娘/狐娘/精灵 并列）。
-// 独立成一条全局脚本（scope=global, 名字 fairyTrait），不改 traitsModel / traitRules / traitsTypes 原文。
+// 妖精模板定义在 traitsModel，类型在 traitsTypes；本脚本只承载种族规则。
 // 优先级 475：落在 精灵(474) 之后、人族默认兜底(476) 之前。
 // 幂等：写完后置 种族参数.已认领 = true。
 
