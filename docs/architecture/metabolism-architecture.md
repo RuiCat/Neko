@@ -211,7 +211,7 @@ scripts/kernel/injury/      injuryModel, injuryFunctions, injuryTick
 | 层 | 文件 | 关键行为 |
 |---|---|---|
 | L4 生殖 | `scripts/kernel/reproductive/reproductive{Model,Cycle,Conception,Pregnancy}*.neko` | 周期日/相位推进（1 天 = 1 日单位）；受孕窗口 10–16 日；受孕命中 → 早孕、孕周 0；孕周按天推进、≥40 → 产后；怀孕期间周期暂停 |
-| L5 状态 | `scripts/kernel/status/status{Model,Functions,Tick}.neko` | 状态.身体：濒危/休克/虚弱/昏厥/疲惫/正常；标记.疼痛/饥饿/口渴/疲劳 |
+| L5 状态 | `scripts/kernel/status/status{Model,Functions,Tick}.neko` | 状态.身体：死亡/濒危/衰竭/休克/子痫/脓毒/虚脱/剧痛/虚弱/干呕/疼痛/昏厥/饥饿/口渴/疲惫/残缺/正常；标记.疼痛/饥饿/口渴/疲劳 |
 
 ### 12.2 已冻结的两个取舍
 
