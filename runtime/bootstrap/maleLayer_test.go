@@ -449,3 +449,22 @@ func TestMaleLayerUterineConception(t *testing.T) {
 		t.Fatalf("expired uterine semen entries = %d, want 0", got)
 	}
 }
+
+func TestRequestInteractionResponse(t *testing.T) {
+	f := newMaleLayerFixture(t)
+	f.tick(t, 1)
+	for path, value := range map[string]any{
+		"请求.状态": "待响应", "请求.要求字段": "交互.动作",
+		"请求.原因": "玩", "请求.冷却": 0, "交互.动作": "玩",
+		"行为.主动": "", "行动.当前": "",
+	} {
+		f.set(t, f.fem2, path, value)
+	}
+	f.tick(t, 1)
+	if got := f.stringValue(t, f.fem2, "请求.状态"); got != "空闲" {
+		t.Fatalf("request status = %q, want 空闲", got)
+	}
+	if got := f.stringValue(t, f.fem2, "请求.结果"); got != "模型已补全" {
+		t.Fatalf("request result = %q, want 模型已补全", got)
+	}
+}
