@@ -83,7 +83,7 @@ docs/
 | [schedule-merge-plan.md](behavior/schedule-merge-plan.md) | 日程合并 |
 | [world-items-plan.md](behavior/world-items-plan.md) | 世界物件：食物、水、玩具 |
 | [interaction-plan.md](behavior/interaction-plan.md) | 双角色互动与世界的延伸 |
-| [male-layer-plan.md](behavior/male-layer-plan.md) | 男性侧底层实现规划（**未实现**，盘点 + 分期 + 硬约束） |
+| [male-layer-plan.md](behavior/male-layer-plan.md) | 男性侧底层实现：器官 / 勃起 / 射精 / 精液与受孕 / 尿道与排尿（已落地，含拍板与验收） |
 
 ## notes/ — 逐轮修复记录
 

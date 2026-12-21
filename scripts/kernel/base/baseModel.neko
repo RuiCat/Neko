@@ -32,6 +32,7 @@
     "性成熟[bool]": false,
     "可孕[bool]": false,
     "代谢修正[int,min:500,max:2000]": 1000,
+    "男性器官已初始化[bool]": false,
     "属性": {
       "体质[int,min:1,max:100]": 50,
       "感知[int,min:1,max:100]": 50,
@@ -67,6 +68,12 @@
     }
   },
   "器官基础": {
+    "尿道": {"存在[bool]": true, "类别[str]": "空腔", "质量占比[int,min:0,max:10000]": 10, "必需[bool]": false},
+    "阴茎": {"存在[bool]": false, "类别[str]": "外置", "质量占比[int,min:0,max:10000]": 120, "必需[bool]": false},
+    "睾丸": {"存在[bool]": false, "类别[str]": "实质", "质量占比[int,min:0,max:10000]": 50, "必需[bool]": false},
+    "前列腺": {"存在[bool]": false, "类别[str]": "腺体", "质量占比[int,min:0,max:10000]": 20, "必需[bool]": false},
+    "精囊": {"存在[bool]": false, "类别[str]": "腺体", "质量占比[int,min:0,max:10000]": 10, "必需[bool]": false},
+    "附睾": {"存在[bool]": false, "类别[str]": "实质", "质量占比[int,min:0,max:10000]": 10, "必需[bool]": false},
     "脑": {"存在[bool]": true, "类别[str]": "实质", "质量占比[int,min:0,max:10000]": 200, "必需[bool]": true},
     "心": {"存在[bool]": true, "类别[str]": "实质", "质量占比[int,min:0,max:10000]": 50, "必需[bool]": true},
     "肺": {"存在[bool]": true, "类别[str]": "实质", "质量占比[int,min:0,max:10000]": 100, "必需[bool]": true},
