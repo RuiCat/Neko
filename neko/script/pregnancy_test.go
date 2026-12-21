@@ -84,8 +84,11 @@ func TestPregnancyLifecycleScripts(t *testing.T) {
 	volumeLate := 0
 	delivered := false
 	deliveryBleed := -1
-	for week := 0; week < 45 && !delivered; week++ {
-		set("代谢.流逝分钟", 10080)
+	// 代谢.流逝分钟 单 tick 上限 1440 → 一周(10080 分钟)要 7 个 tick。
+	for week := 0; week < 320 && !delivered; week++ {
+		// 140 天不喝水会渴死（死亡后规则冻结、孕周停住），这里每周补一次体液。
+		set("代谢.体液", 42000)
+		set("代谢.流逝分钟", 1440)
 		machine.Tick("")
 		state, _ := get("生殖.怀孕状态").(string)
 		states[state] = true

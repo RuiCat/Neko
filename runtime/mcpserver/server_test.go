@@ -3,7 +3,9 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,9 +20,44 @@ import (
 	"github.com/RuiCat/Neko/vfs/osfs"
 )
 
+// copyDataDirForTest 把 ../../data 拷进临时目录 —— 测试里的写入（entity_state_set
+// 会 Save）绝不能落回仓库目录。之前直接 NewStore("../../data") 导致测试实体
+// 写进 data/entities.json，进而让 neko/entity 的 TestLoadRealData 看到「有实体
+// 没模板」而失败。
+func copyDataDirForTest(t *testing.T) string {
+	t.Helper()
+	dst := t.TempDir()
+	src := "../../data"
+	err := filepath.WalkDir(src, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil || rel == "." {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("copy data dir: %v", err)
+	}
+	return dst
+}
+
 func newTestServer(t *testing.T) (*Server, func()) {
 	t.Helper()
-	store := entity.NewStore("../../data")
+	store := entity.NewStore(copyDataDirForTest(t))
 	if err := store.Load(); err != nil {
 		t.Fatalf("load store: %v", err)
 	}

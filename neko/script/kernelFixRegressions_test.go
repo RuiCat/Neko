@@ -141,10 +141,9 @@ func TestStatusSeesPain(t *testing.T) {
 	if err := ent.Set("伤害.失血量", 30); err != nil {
 		t.Fatal(err)
 	}
-	if err := ent.Set("路径.类型", "无"); err != nil {
-		t.Fatal(err)
-	}
-	if err := ent.Set("路径.应力", 100); err != nil {
+	// 路径.应力 由 器官性状.*.插入应力 派生（不再能直接写 100）。
+	// 用真实来源造：阴道 对象直径 100 > 最大直径 61 → 插入应力 100。
+	if err := ent.Set("器官性状.阴道.对象直径", 100); err != nil {
 		t.Fatal(err)
 	}
 	if err := ent.Set("代谢.流逝分钟", 60); err != nil {

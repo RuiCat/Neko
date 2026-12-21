@@ -61,7 +61,12 @@ func TestPathSepsisAndShockDeathScripts(t *testing.T) {
 	set(path, "路径.应力", 50)
 	set(path, "伤害.出血速率", 0)
 	sepsis := false
-	for i := 0; i < 30; i++ {
+	// 感染按「污染/10 每小时」涨（改按分钟之后 5 分钟 tick 只有 0.8/h），
+	// 所以要多跑一些 tick（400 × 5 分钟 ≈ 33 小时）才到 脓毒 线 60。
+	for i := 0; i < 400; i++ {
+		// 创口 应力 50 → 出血 15 mL/min，不干预会先出血致死（死亡后规则冻结）。
+		// 本段只测「污染 → 感染 → 脓毒」，所以每 tick 把失血清掉。
+		set(path, "伤害.失血量", 0)
 		set(path, "代谢.流逝分钟", 5)
 		machine.Tick("")
 		if contam := asInt(get(path, "路径.污染")); contam < 10 {

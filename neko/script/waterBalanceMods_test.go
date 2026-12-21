@@ -78,10 +78,13 @@ func TestWaterBalanceAndModsSemantics(t *testing.T) {
 		t.Fatalf("MODS recovery = %d, want 28 (每 tick −1)", mods)
 	}
 
-	// 3) 结构性器官应力（肛路径应力 85 → 直肠屏障）→ MODS 累积。
+	// 3) 真实驱动 → MODS 累积。
+	//
+	// 原来直接写 路径.类型=肛 + 路径.应力=85；现在 路径.类型 由 进入深度 派生、
+	// 路径.应力 由 插入应力 派生，直接写会被覆盖。改用失血把灌注压到
+	// 应激灌注(40) 以下 → 缺血应力(4020) → 脑心肝肺肾 应力 → MODS。
 	set("伤害.多器官衰竭", 0)
-	set("路径.类型", "肛")
-	set("路径.应力", 85)
+	set("伤害.失血量", 55)
 	tick(2)
 	if mods := asInt("伤害.多器官衰竭"); mods < 1 {
 		t.Fatalf("MODS did not accumulate under organ stress: %d", mods)

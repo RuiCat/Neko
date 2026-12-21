@@ -79,7 +79,7 @@ docs/
 | [autonomy.md](behavior/autonomy.md) | 自主行为：不等模型指示，自己把吃解决掉；四层找饭链与四个坑 |
 | [routine-plan.md](behavior/routine-plan.md) | 日常作息：按时间段兜底的行为（不强制） |
 | [fallback-behavior.md](behavior/fallback-behavior.md) | 兜底行为：需求越线 → 请求大模型补全 |
-| [known-gaps.md](behavior/known-gaps.md) | 已知功能缺口：建模了但没实现的部分 |
+| [known-gaps.md](behavior/known-gaps.md) | 已知功能缺口（2026-12-21 已清空，只留「有意的设计边界」） |
 | [schedule-merge-plan.md](behavior/schedule-merge-plan.md) | 日程合并 |
 | [world-items-plan.md](behavior/world-items-plan.md) | 世界物件：食物、水、玩具 |
 | [interaction-plan.md](behavior/interaction-plan.md) | 双角色互动与世界的延伸 |
