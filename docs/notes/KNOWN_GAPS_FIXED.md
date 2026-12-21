@@ -298,3 +298,23 @@ WS 鉴权那个洞（`SetKeys` 定义了却从没被调用）不是孤例。把�
 给嵌入方的 API。每次都得逐条看。
 
 （`SetKeys` 那种真漏洞能被它抓到，因为它既没构造传参、也没有任何内部赋值。）
+
+
+## 角色库的模板曾不跟随 world.db（已修 2026-12-21）
+
+**症状**：实体库的 `template` 表是建库那一刻的快照。之后内核再加字段/模板，
+老实体库不会跟 —— 实测 17 个模板内容比 `world.db` 旧（如 `行为内核` 1433 vs 1876 字节），
+还少了 `直肠内核`。症状不是报错，而是「脚本 apply 了但实体上看不到新字段」
+（`entity_sync_schema` 报一堆悬空字段）。
+
+**修法**：`runtime/bootstrap/router.go` 新增 `syncTemplates(global, own)`，
+在 `attachExistingStores` 每次挂库时调用 —— 逐模板比较（内容和父列表都算），
+不一致就 `AddTemplate` / `SetTemplateParents`。**只补/改，不删**：
+实体库独有的模板（如 `关系`）是合法数据，不能因为 world 里没有就删。
+
+**实测**：重启后两个角色库的模板哈希从 `fad599ed…` / `a25a8427…` 变成同一个
+`61df1aa0…`；对比 world.db：只多 `关系`（实体独有）、`角色基础` 的 parents
+只是 JSON 空格差异（语义相同）。同步日志：`实体库 xxx.db 模板同步 N 个`。
+
+回归测试：`runtime/bootstrap/templateSync_test.go`（删一个模板 + 改小一个，
+重启后两个都恢复）。

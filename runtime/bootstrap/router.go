@@ -14,9 +14,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/RuiCat/Neko/config"
@@ -101,6 +103,13 @@ func attachExistingStores(r *router.Router, dataDir string, cfg config.Config, g
 		own, err := sqlite.Open(path)
 		if err != nil {
 			return fmt.Errorf("打开实体库 %s 失败: %w", path, err)
+		}
+		// 模板是**派生数据**，world.db 是权威源：老实体库里的那份是建库时的
+		// 快照，内核结构一变就过时（实测 17 个模板内容比 world.db 旧、少了
+		// 直肠内核）。这里每次挂库时对齐一次，只补/改、不删（实体库独有的
+		// 修饰模板如「关系」不能被删）。
+		if n := syncTemplates(global, own); n > 0 {
+			log.Printf("astrbox: 实体库 %s 模板同步 %d 个", entry.Name(), n)
 		}
 		// 库里的**每个**实体都挂上，不是只挂第一个。
 		//
@@ -233,6 +242,44 @@ func safeFileName(id string) string {
 		fmt.Fprintf(&out, "_x%04x_", r)
 	}
 	return out.String()
+}
+
+// syncTemplates 把 global 的模板同步到已有实体库（只补/改，不删）。
+//
+// 为什么需要它：新库走 copyTemplates 拿一份全量拷贝，但**之后内核再变**
+// 没人管 —— world.db 有新模板、新字段，实体库里还是建库那一刻的样子。
+// 症状不是报错，而是「脚本 apply 了但实体上没有这个字段」（entity_sync_schema
+// 会报一堆悬空字段），或者同一个字段在 world 和角色库里解析出不同的约束。
+//
+// 只删不删：实体库可能带 world 没有的模板（内容层/角色专属的 @定义），
+// 那是合法数据，不能因为它们 world 没有就删掉。
+//
+// 返回改动数（新增 + 更新），0 表示已经一致 —— 启动日志用它看是否有漂移。
+func syncTemplates(global, own entity.Store) int {
+	changed := 0
+	for _, typeName := range global.ListTemplates() {
+		gt := global.GetTemplate(typeName)
+		if gt == nil {
+			continue
+		}
+		ot := own.GetTemplate(typeName)
+		if ot == nil || !reflect.DeepEqual(ot, gt) {
+			own.AddTemplate(typeName, gt)
+			changed++
+		}
+		// 父列表单独比：模板内容一样但父类型集合变了也要更。
+		gp := global.GetTemplateParents(typeName)
+		op := own.GetTemplateParents(typeName)
+		if len(gp) > 0 || len(op) > 0 {
+			if !reflect.DeepEqual(op, gp) {
+				own.SetTemplateParents(typeName, gp)
+				if ot != nil && reflect.DeepEqual(ot, gt) {
+					changed++
+				}
+			}
+		}
+	}
+	return changed
 }
 
 // copyTemplates copies every template into a new entity store.
