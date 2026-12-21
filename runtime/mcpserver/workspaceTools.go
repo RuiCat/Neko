@@ -545,7 +545,8 @@ func (s *Server) addTalkTools(server *sdk.Server) {
 			return fail("发送失败: %s", err)
 		}
 		// 推给接收方分区：在线就能立刻看到。
-		s.notifyWorkspace(ws, "talk", "send", message.ID)
+		target := s.workspaces.For(args.To)
+		s.notifyWorkspace(target, "talk", "send", message.ID)
 		return jsonResult(message)
 	})
 
