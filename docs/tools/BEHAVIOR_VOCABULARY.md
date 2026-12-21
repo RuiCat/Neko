@@ -56,7 +56,7 @@ doc := engine.BuildVocabulary(machine.Rules())
 
 ```
 field: 行为.主动
-count: 45
+count: 47
 fallback: bfUnknown
 
 冲澡    <- bfWash                          => 干净了
@@ -64,10 +64,11 @@ fallback: bfUnknown
 睡觉    <- bfSleep                         => 睡着了
 抱抱    <- maomaoPet,rlPassiveGood,rlPetBond => 被好好对待了
 被凶    <- rlHurtBond,rlPassiveBad         => 心里不舒服
+排尿    <- bfUrinate                       => 尿完了
 ...
 ```
 
-45 个词里既有内核的 `bf*`，也有实体脚本的 `maomao*`——说明反解不受脚本层限制。
+47 个词里既有内核的 `bf*`，也有实体脚本的 `maomao*`——说明反解不受脚本层限制。
 
 ## 参数
 
