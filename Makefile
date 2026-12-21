@@ -86,10 +86,13 @@ $(DATA_BIN): $(BIN_DEPS)
 	$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/neko-data
 
 # 根目录没有 go.mod，所以 ./... 不可用：必须逐模块跑。
+#
+# -timeout 20m：runtime/bootstrap 一个包就要 ~11 分钟（几十次完整 bootstrap），
+# 默认的 10m 超时会让它偶发「panic: test timed out」。
 test:
 	@fail=0; for m in $(MODULES); do \
 		echo "== go test ./$$m/..."; \
-		$(GO) test ./$$m/... -count=1 || fail=1; \
+		$(GO) test ./$$m/... -count=1 -timeout 20m || fail=1; \
 	done; exit $$fail
 
 lint:
