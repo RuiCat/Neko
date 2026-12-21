@@ -274,7 +274,7 @@ func New(options Options) (*Runtime, error) {
 		log.Printf("astrbox: 清理了 %d 个源文件已缺失的注册表条目: %v", len(pruned), pruned)
 	}
 	replay := reg.ReplayAll()
-	// 旧日程数据检查：日程内核已合并进作息内核（docs/schedule-merge-plan.md）。
+	// 旧日程数据检查：日程内核已合并进作息内核（docs/behavior/schedule-merge-plan.md）。
 	//
 	// 不自动迁移：两边「应做」的用词不同（日程可能写「学习」，作息写「玩」），
 	// 自动迁移等于替人猜一个答案，猜错的表现是「角色作息莫名变了」，

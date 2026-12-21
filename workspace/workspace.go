@@ -10,7 +10,7 @@ import (
 	"github.com/RuiCat/Neko/vfs"
 )
 
-// 目录名。改这里要同步改 docs/workspace-plan.md。
+// 目录名。改这里要同步改 docs/architecture/workspace-plan.md。
 const (
 	// DIR_FILES 是自由文件的根，fs_* 工具只能在这里面走。
 	DIR_FILES = "files"

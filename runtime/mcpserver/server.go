@@ -117,7 +117,7 @@ type Server struct {
 	//
 	// 删掉而不是保留，因为它比没有更危险——读代码的人会以为隔离开关在
 	// 这里，于是去查「谁调了 SetResolver」，查不到，再怀疑隔离没生效。
-	// （同类问题的完整清单见 docs/known-gaps.md 的「声明了能力但没接线」。）
+	// （同类问题的完整清单见 docs/behavior/known-gaps.md 的「声明了能力但没接线」。）
 	// middleware is registered by the assembly layer (auth, scope, audit...).
 	// Applied in registration order when the SDK server is built.
 	middleware []nekomcp.Middleware
@@ -197,7 +197,7 @@ func (s *Server) EnableContextTools() { s.contextTools = true }
 // addXxxTools function as before, now labelled with a group so a caller can
 // expose a subset.
 //
-// Groups follow docs/architecture-restructure.md §3.6:
+// Groups follow docs/architecture/architecture-restructure.md §3.6:
 //
 //	engine   实体/状态/时钟/tick/观测/诊断——任何宿主都需要
 //	script   .neko 脚本的读写与校验

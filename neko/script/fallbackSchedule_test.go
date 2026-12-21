@@ -3,11 +3,11 @@
 //	作息规则（8667–8671）  自己执行
 //	兜底补全（8700+）      折算分值、生成卡片，交给上层
 //
-// 原日程内核已合并进作息内核（docs/schedule-merge-plan.md），
+// 原日程内核已合并进作息内核（docs/behavior/schedule-merge-plan.md），
 // 这些用例原先测 日程.*，现在测 作息.* —— 被测的行为完全一样：
 // 「该做没做」累积成紧迫度、卡片带要求字段与可选动作、阈值全部来自数据。
 //
-// 分层契约（docs/cognition-layers.md）：兜底补全不写意图。作息规则会写，
+// 分层契约（docs/architecture/cognition-layers.md）：兜底补全不写意图。作息规则会写，
 // 那是它的职责（自主层是唯一例外）；这里测的是**兜底那一侧**不写。
 package registry
 

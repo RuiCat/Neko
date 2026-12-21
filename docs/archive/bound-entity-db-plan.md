@@ -1,6 +1,6 @@
 # 宿主无关 MCP 框架：连接绑定实体 + 每实体数据库
 
-> ⚠️ **已被取代**：本文的结论并入 [architecture-restructure.md](architecture-restructure.md)。
+> ⚠️ **已被取代**：本文的结论并入 [architecture-restructure.md](../architecture/architecture-restructure.md)。
 > 保留为过程记录（分层与解耦的推导过程）。
 
 

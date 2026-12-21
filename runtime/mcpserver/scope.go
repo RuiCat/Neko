@@ -20,7 +20,7 @@ func (s *Server) SetRouter(r *router.Router) { s.router = r }
 
 // resolveStore returns the storage one request may read and write.
 //
-// 规则（docs/bound-entity-db-plan.md §5.1）：
+// 规则（docs/archive/bound-entity-db-plan.md §5.1）：
 //
 //	有绑定实体 → Router.View(entity)：自己的库优先，回落全局库
 //	无绑定     → 并集视图，与历史单机行为一致

@@ -1,6 +1,6 @@
 // storeapi.go defines the storage interface the rest of the engine programs
 // against. The concrete *Store implements it; a database-backed implementation
-// (see docs/architecture-restructure.md §6) implements the same interface.
+// (see docs/architecture/architecture-restructure.md §6) implements the same interface.
 //
 // Why one interface rather than several small ones: every caller that needs the
 // store at all needs the same three things — read an entity, enumerate

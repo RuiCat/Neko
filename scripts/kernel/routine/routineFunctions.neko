@@ -15,7 +15,7 @@
 // 跨文件的函数引用，否则编译能过（函数名只是字符串）但运行时全空。
 //
 // 时段由 worldPhase.neko 的 wPhase 规则写进 世界.状态.阶段（600 段）。
-// 跨实体读取统一放在函数里（docs/cognition-layers.md）。
+// 跨实体读取统一放在函数里（docs/architecture/cognition-layers.md）。
 @函数 当前世界时段() -> str {
   返回 世界.状态.阶段
 }

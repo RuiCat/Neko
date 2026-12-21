@@ -212,7 +212,7 @@ func Default() Config {
 					{Name: "小鱼干", Type: "食物", Fields: map[string]any{
 						"数量": 6, "食物": map[string]any{"饱腹": 30, "热量": 120, "水分": 20, "口味": "咸鲜", "可食": true},
 					}},
-					// 玩具：消磨无聊用，见 docs/world-items-plan.md §三。
+					// 玩具：消磨无聊用，见 docs/behavior/world-items-plan.md §三。
 					{Name: "毛线球", Type: "玩具", Fields: map[string]any{
 						"数量": 1, "描述": "滚起来会散线的毛线球", "归属": "猫猫",
 						"玩具": map[string]any{"趣味": 70, "耐用": 100},

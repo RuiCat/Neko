@@ -1,6 +1,6 @@
 // routine_test.go 守「日常作息是兜底，不是强制」。
 //
-// 作息的设计意图（docs/routine-plan.md）：按世界时段给角色一套默认行为，
+// 作息的设计意图（docs/behavior/routine-plan.md）：按世界时段给角色一套默认行为，
 // 但排在所有硬需求之后。测试要覆盖的不是「能不能按时段动」，
 // 而是**什么时候不该动** —— 那才是「兜底」这个词的全部含义。
 package bootstrap

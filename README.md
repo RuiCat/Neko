@@ -92,16 +92,16 @@ self:/     自己的实体工作区，按实体隔离
   --config ./data/config.json --transport=http --addr 0.0.0.0:9233 --emotes
 ```
 
-配置文件见 [docs/config.example.json](docs/config.example.json)。
+配置文件见 [docs/config.example.json](docs/architecture/config.example.json)。
 
 ## 文档
 
-全部文档的索引与状态（现行 / 历史）见 [docs/README.md](docs/README.md)。
+全部文档的索引与状态（现行 / 历史）见 [docs/archive/README.md](docs/archive/README.md)。
 入门三篇：
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 架构与数据流
 - [docs/development.md](docs/development.md) — 开发约定
-- [docs/architecture-restructure.md](docs/architecture-restructure.md) — 多模块改造的完整记录
+- [docs/architecture/architecture-restructure.md](docs/architecture/architecture-restructure.md) — 多模块改造的完整记录
 
 ## 许可
 

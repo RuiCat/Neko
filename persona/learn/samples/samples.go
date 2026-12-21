@@ -4,7 +4,7 @@
 // Data flow: RecordingGate appends (features → active) JSONL under
 // <data-dir>/training/gate-samples.jsonl → Export turns it into {"x":[...],"y":int}
 // rows → the 算法导论 repository's training/mlp_jsonl CLI trains → weights JSON
-// lands in <data-dir>/models/gate-mlp-v1.json (see docs/model-gate.md).
+// lands in <data-dir>/models/gate-mlp-v1.json (see docs/architecture/model-gate.md).
 package samples
 
 import (

@@ -1,8 +1,8 @@
 # 推送 / 黑板实现分析与重规划
 
-> **历史文档（已被取代）**：旧推送/黑板实现已按 [observation-v2-api.md](observation-v2-api.md) 整体切到
+> **历史文档（已被取代）**：旧推送/黑板实现已按 [observation-v2-api.md](../tools/observation-v2-api.md) 整体切到
 > Observation v2 并删除；本文保留为迁移前的分析与决策记录，其中 `blackboardText.mjs` / `subscriptionFilter.mjs` /
-> `config.subscription*` 等模块与配置键均**已不存在**。当前行为见 [dsh-plugin.md](dsh-plugin.md) 的「状态变化推送」节。
+> `config.subscription*` 等模块与配置键均**已不存在**。当前行为见 [dsh-plugin.md`dsh-plugin.md` 的「状态变化推送」节。
 
 > 范围：`internal/{eventboard,blackboard,sessionboard,compensation}`、`runtime/control` 的 board 路由、
 > `plugins/dsh-astrbox/lib/{prompt,blackboardText,sessionBoard*,dialogFeed,subscription*}*`。

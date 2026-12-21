@@ -1,7 +1,7 @@
 # 研究：用 `.neko` 脚本推送状态，替代 `paths` 白名单
 
 > **历史文档（已被取代）**：`paths` 白名单与 `composeSnapshot`/`composePackage` 已随旧推送实现删除；
-> 当前状态变化统一走 Observation v2（[observation-v2-api.md](observation-v2-api.md)），
+> 当前状态变化统一走 Observation v2（[observation-v2-api.md](../tools/observation-v2-api.md)），
 > 现状卡/推送实现见 `plugins/dsh-astrbox/lib/observationRender.mjs`。本文保留为当时的方案研究记录。
 
 > 结论先行：**可行，建议做成「单字段快照」模式**（`snapshotField`），`paths` 保留为回退。

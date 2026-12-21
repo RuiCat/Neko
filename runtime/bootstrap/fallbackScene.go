@@ -4,7 +4,7 @@
 // Why this exists: 位置.场景 stores a scene entity id and the scene functions
 // resolve it with `实体ID.字段`. A character whose scene is empty or dangling
 // makes 场景环境温读取() return nil, which used to poison the whole metabolic
-// chain (docs/fallback-behavior.md §10.5). A house that always exists removes
+// chain (docs/behavior/fallback-behavior.md §10.5). A house that always exists removes
 // that class of failure and gives in-room movement somewhere to happen.
 package bootstrap
 

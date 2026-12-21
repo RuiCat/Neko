@@ -1,6 +1,6 @@
 // view.go is the merged read/write surface one entity sees.
 //
-// 三条规则（docs/architecture-restructure.md §6.2）：
+// 三条规则（docs/architecture/architecture-restructure.md §6.2）：
 //
 //  1. 读：实体库优先，读不到回落全局库；
 //  2. 写：只在实体库有的实体上写自己的；全局库的实体只能由引擎写

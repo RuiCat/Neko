@@ -2,7 +2,7 @@
 //
 // Training itself lives in the 算法导论 repository (training/mlp_jsonl); this
 // command only turns recorded gate decisions into {"x":[...],"y":int} rows and
-// checks that a weights file matches the Neko gate contract (see docs/model-gate.md).
+// checks that a weights file matches the Neko gate contract (see docs/architecture/model-gate.md).
 package train
 
 import (

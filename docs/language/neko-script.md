@@ -35,7 +35,7 @@
 > - `@实例 角色基础:小海` 也合法，含义是「小海是人族」。
 >
 > 种族是**组合**出来的（基础 + 特征模板），不是从人族继承的特例；任意「基础 + 若干特征」都成立。
-> 详见 [scripts-content.md](scripts-content.md)。
+> 详见 [scripts-content.md](../architecture/scripts-content.md)。
 
 ## 组合模板 `@实体`
 
@@ -162,7 +162,7 @@
 由引擎解析——库里真有 id 为 `场景` 的实体就用它，否则落到 actor 的 `位置.场景`（`current_scene_path`
 可配）。所以同一条规则对「猫猫在客厅」「梦梦在卧室」分别写进各自场景。`emit` 同理（未指定场景时
 落到当前场景）。场景事件列表按 `scene_event_limit`（默认 50）截断，事件黑板只投影最新一条
-（`事件.最新`），推送不会搬整份历史。示例见 [docs/examples/scene_events.neko](examples/scene_events.neko)。
+（`事件.最新`），推送不会搬整份历史。示例见 [docs/examples/scene_events.neko](../examples/scene_events.neko)。
 
 **`在场` 由引擎自动维护**：每 tick 结束时按所有实体的 `位置.场景` 重算场景实体的 `在场`
 （实体 id 列表，按 id 排序），位置没变就不写。脚本可以读它（例如判断「这个场景里还有谁」），

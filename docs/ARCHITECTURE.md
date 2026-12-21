@@ -46,7 +46,7 @@ mcp、embedding、ws 是横向层，不被业务模块依赖
 | `neko/function` | `@函数` 解释执行：变量、分支、循环、列表/字符串操作、实体路径读写、函数互调 | 不做事件分发 |
 | `neko/events` | 从模板注解构建 schema，字段变化触发 `@事件`，按条件调 `@函数` | 不定义规则语义 |
 | `neko/diagnostics` | 有界诊断环形存储：去重、严重级、按实体/脚本作用域查询 | 不持有实体/规则、不主动扫描 |
-| `neko/script` | 脚本 hash、增量应用、引用计数、源文件落盘、重启重放；**全局/实体两层归属与隔离**（见 [script-scope.md](script-scope.md)） | 不定义规则语义 |
+| `neko/script` | 脚本 hash、增量应用、引用计数、源文件落盘、重启重放；**全局/实体两层归属与隔离**（见 [script-scope.md](architecture/script-scope.md)） | 不定义规则语义 |
 | `store/sqlite` | 双库（`world.db` + 每实体一库）、域子表、凭据表、原子写 | 不做库路由 |
 | `store/router` | `View(entity)`：这次调用能看见哪个库（两库合并去重） | 不做认证 |
 | `persona` | 记忆与人格：gate / memory / learn / blackboard / compensation | 不碰文件系统 |
@@ -168,4 +168,4 @@ MCP 请求
 
 `emote_rebuild` 直接写 OS 文件：`RunBuild` 要写 `.npz`（numpy 的 zip 二进制），
 而 `vfs.FS` 只有 `[]byte` 接口。为一个二进制格式改造 8 处文件操作不划算，
-所以承认例外——但把写入范围锁死在 `<共享区>/emotes` 内（见 [workspace-plan.md](workspace-plan.md)）。
+所以承认例外——但把写入范围锁死在 `<共享区>/emotes` 内（见 [workspace-plan.md](architecture/workspace-plan.md)）。

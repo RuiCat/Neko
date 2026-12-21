@@ -80,7 +80,7 @@ dsh-astrbox 插件 renderDelta：`- 交互.推送.消息:  → 猫猫想主人�
 ## 6. 与兜底请求的关系
 
 `交互.推送` 现在是**出口**，不是入口。兜底补全（`scripts/kernel/request/`，见
-[fallback-behavior.md](fallback-behavior.md)）在需求越线时写 `请求.提示`，再把它抄进
+[fallback-behavior.md](../behavior/fallback-behavior.md)）在需求越线时写 `请求.提示`，再把它抄进
 `交互.推送.待发`；推送链路本身没变。
 
 两点注意：
