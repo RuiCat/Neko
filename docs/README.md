@@ -100,7 +100,8 @@ docs/
 | [ORGAN_STRESS.md](notes/ORGAN_STRESS.md) | 28 个器官的应力来源全表（缺血 / 过食 / 体温 / 疲劳 …） |
 | [TICK_GRANULARITY.md](notes/TICK_GRANULARITY.md) | 「每 tick 不按分钟」的漏网复查（出血衰减 / 完整性 / 糖原） |
 | [DEAD_FIELDS.md](notes/DEAD_FIELDS.md) | 只写没人读的字段盘点（188 条）与已接上的若干条 |
-| [STATE_CLEANUP_CHECKLIST.md](notes/STATE_CLEANUP_CHECKLIST.md) | 状态复位步骤与当时未修的项 |
+| [STATE_CLEANUP_CHECKLIST.md](notes/STATE_CLEANUP_CHECKLIST.md) | 状态复位步骤与当时未修的项（**已全部完成**） |
+| [KNOWN_GAPS_FIXED.md](notes/KNOWN_GAPS_FIXED.md) | 曾经的「已知缺口」里已修掉的那些（过程留档） |
 
 ## archive/ — 历史文档
 
