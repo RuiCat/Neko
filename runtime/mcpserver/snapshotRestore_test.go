@@ -270,6 +270,45 @@ func seedEntityWithTemplate(t *testing.T, store entity.Store, id string) *entity
 	return ent
 }
 
+func TestSnapshotRestoreClearsTransient(t *testing.T) {
+	server, cleanup := newTestServer(t)
+	defer cleanup()
+	server.SetDataDir(t.TempDir())
+	session, cancel := connect(t, server)
+	defer cancel()
+
+	store := server.resolveStore(context.Background())
+	id := entityIDFor(t)
+	typeName := "瞬态测试类型" + filepath.Base(t.TempDir())
+	store.AddTemplate(typeName, map[string]any{
+		"基础": map[string]any{"名字": ""},
+		"行为": map[string]any{"主动": ""},
+		"行动": map[string]any{"当前": ""},
+		"交互": map[string]any{"动作": ""},
+	})
+	ent, err := store.Create(id, typeName, map[string]any{}, nil)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := ent.Set("行为.主动", "吃饭"); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	callSnapshotTool(t, session, "entity_snapshot", map[string]any{"name": "transient"})
+	text := callSnapshotTool(t, session, "snapshot_restore", map[string]any{
+		"name": "transient", "entity": id,
+	})
+	if !strings.Contains(text, `"clearTransient":true`) && !strings.Contains(text, `"clearTransient": true`) {
+		t.Fatalf("restore should report clearTransient: %s", text)
+	}
+	value, err := store.Get(id).Get("行为.主动")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if value != "" {
+		t.Fatalf("transient action = %v, want empty", value)
+	}
+}
+
 // entityIDFor 生成用例独占的实体 id。
 //
 // newTestServer 每个用例都 Load 同一份 ../../data，实体是跨用例可见的：

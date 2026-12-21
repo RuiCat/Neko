@@ -47,6 +47,8 @@ type snapshotRestoreArgs struct {
 	// 还原是破坏性的，默认留后路。设 false 一般只在「我已经手动存过了」
 	// 或者做幂等重放时才合理。
 	Backup *bool `json:"backup,omitempty" jsonschema:"还原前先存一份当前状态（默认 true）"`
+	// ClearTransient 为真时清掉还原出来的瞬态动作（默认 true），避免回滚后继续执行快照里没跑完的吃饭/玩。
+	ClearTransient *bool `json:"clearTransient,omitempty" jsonschema:"还原后清空行为.主动/行动.当前/交互.动作等瞬态动作（默认 true）"`
 }
 
 // addSnapshotReadTools 注册 snapshot_list 与 snapshot_restore。
@@ -223,6 +225,8 @@ func (s *Server) addSnapshotReadTools(server *mcp.Server) {
 		}
 
 		written := 0
+		clearTransient := args.ClearTransient == nil || *args.ClearTransient
+		transientCleared := 0
 		problems := make([]string, 0)
 		created := make([]string, 0)
 		for _, plan := range plans {
@@ -254,6 +258,15 @@ func (s *Server) addSnapshotReadTools(server *mcp.Server) {
 				}
 				written++
 			}
+			if clearTransient {
+				for _, path := range []string{"行为.主动", "行动.当前", "行动.目标", "交互.动作", "交互.目标"} {
+					if _, err := ent.Get(path); err == nil {
+						if err := ent.Set(path, ""); err == nil {
+							transientCleared++
+						}
+					}
+				}
+			}
 		}
 		if written > 0 {
 			if err := store.Save(); err != nil {
@@ -264,6 +277,7 @@ func (s *Server) addSnapshotReadTools(server *mcp.Server) {
 		result := map[string]any{
 			"snapshot": name, "mode": string(mode),
 			"written": written, "created": created,
+			"clearTransient": clearTransient, "transientCleared": transientCleared,
 			"backup": backupName, "totalWrites": totalWrites,
 			"plans": planSummaries(plans),
 		}
