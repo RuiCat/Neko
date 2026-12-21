@@ -177,5 +177,18 @@
 同 tick 里 `meMarkEvent`（8401）还会用 `情感.待印记` 再加一次——两条叠加，
 不冲突（所以 情绪印记 的增量比 自我记忆 大）。
 
+### 又一次 lint 误报（第三次了）
+
+`hxClimaxImprint` 原写 `记忆累加(...)`（在 `memoryFunctions.neko`），启动报
+「引用了未注册的函数 '记忆累加'」。原因同前两次：脚本按文件名加载，
+`climaxRules`(c) 排在 `memoryFunctions`(m) 之前。
+
+功能本身没错（实测增量正确），但 warning 会把真问题淹掉。改成在
+climaxRules 里本地实现 `高潮记忆加()`（与 `记忆累加` 同口径的 0..100 钳制）。
+
+**这已经是同一坑第三次了**（arousalRules 两次 + climaxRules 一次）。规律：
+`arousalRules` / `climaxRules` 这类『a…/c… 开头』的脚本，任何跨文件函数调用都会在
+lint 阶段误报。要么本地实现，要么给文件改个靠后的名字。
+
 ## 还没做的
 
