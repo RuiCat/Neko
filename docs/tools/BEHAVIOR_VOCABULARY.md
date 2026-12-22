@@ -56,13 +56,14 @@ doc := engine.BuildVocabulary(machine.Rules())
 
 ```
 field: 行为.主动
-count: 47
+count: 48
 fallback: bfUnknown
 
 冲澡    <- bfWash                          => 干净了
 吃饭    <- bfEat                           => 吃饱了
 睡觉    <- bfSleep                         => 睡着了
 抱抱    <- maomaoPet,rlPassiveGood,rlPetBond => 被好好对待了
+亲亲    <- maomaoPet,rlPassiveGood,rlPetBond => 被好好对待了
 被凶    <- rlHurtBond,rlPassiveBad         => 心里不舒服
 排尿    <- bfUrinate                       => 尿完了
 ...
